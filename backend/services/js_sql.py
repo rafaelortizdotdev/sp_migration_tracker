@@ -293,6 +293,7 @@ class _Resolver:
         self.m = mask(body)
         self._var_cache: Dict[Tuple[int, str], List[str]] = {}
         self._prop_cache: Dict[str, List[str]] = {}
+        self._mutation_cache: Dict[str, bool] = {}
         self._build_blocks()
         self._collect()
 
@@ -635,6 +636,11 @@ class _Resolver:
         for hit in re.finditer(rf"\.\s*{re.escape(prop)}\s*=(?![=>])", self.m):
             end = self.expr_end(hit.end())
             out.extend(self.eval_expr(self.s[hit.end():end], hit.end(), depth + 1, seen))
+        for hit in re.finditer(rf"\[\s*([\"'`]){re.escape(prop)}\1\s*\]\s*=(?![=>])", self.s):
+            if self.m[hit.start()] != "[":
+                continue  # inside a string
+            end = self.expr_end(hit.end())
+            out.extend(self.eval_expr(self.s[hit.end():end], hit.end(), depth + 1, seen))
         out = _uniq(out) if out and len(out) <= MAX_ALTS else [PH]
         self._prop_cache[prop] = out
         return out
@@ -703,8 +709,130 @@ class _Resolver:
         if prop and op[:prop.start()].strip():
             if prop.group(1) == "length":
                 return [PH]
-            return self.eval_property(prop.group(1), depth + 1, seen)
+            own = self.eval_property_of(op[:prop.start()], prop.group(1), p, depth + 1, seen)
+            return own if own is not None else self.eval_property(prop.group(1), depth + 1, seen)
         return [PH]
+
+    # ---- objects ----------------------------------------------------------
+    def eval_property_of(self, base: str, prop: str, p: int, depth: int, seen: frozenset):
+        """Values of `base.prop` when `base` can only be known object literals;
+        None when that is not certain (the caller then uses every `prop:` value)."""
+        if (re.search(rf"\.\s*{re.escape(prop)}\s*=(?![=>])", self.m)
+                or re.search(rf"\[\s*[\"'`]{re.escape(prop)}[\"'`]\s*\]\s*=(?![=>])", self.s)):
+            return None  # assigned somewhere: the object may change after creation
+        objects = self._objects(base, p, depth + 1, seen)
+        if not objects:
+            return None
+        out: List[str] = []
+        for literal, pos in objects:
+            values = self._own_property(literal, pos, prop, depth + 1, seen)
+            if values is None:
+                return None
+            out.extend(values)
+        return _uniq(out) if out and len(out) <= MAX_ALTS else [PH]
+
+    def _own_property(self, literal: str, p: int, prop: str, depth: int, seen: frozenset):
+        """Values of `prop` in the object literal `{...}`: [PH] if it has no such
+        key, None if the literal has keys we cannot read (spread, computed)."""
+        inner = literal[1:-1]
+        found = None
+        for a, b in _split(mask(inner), ","):
+            part = inner[a:b].strip()
+            if not part:
+                continue
+            if part.startswith("...") or part.startswith("["):
+                return None
+            key = re.match(rf"([\"']?)({_IDENT})\1\s*:", part)
+            if key:
+                if key.group(2) == prop:
+                    found = self.eval_expr(part[key.end():], p, depth + 1, seen)
+            elif _FULL_IDENT.match(part):
+                if part == prop:
+                    found = self.eval_var(prop, p, depth + 1, seen)   # shorthand {sql}
+            elif re.match(rf"(?:async\s+|get\s+|set\s+)?\*?\s*{re.escape(prop)}\s*\(", part):
+                return None  # a method named prop
+        return found if found is not None else [PH]
+
+    def _objects(self, text: str, p: int, depth: int, seen: frozenset):
+        """[(object literal, position)] that the expression `text` can be, or
+        None if any possibility is not a known object literal."""
+        t = text.strip()
+        if not t or depth > MAX_DEPTH:
+            return None
+        mt = mask(t)
+        last = len(t) - 1
+        pairs = _pairs(mt)
+        if t[0] == "{" and pairs.get(last) == 0:
+            return [(t, p)]
+        if t[0] == "(" and pairs.get(last) == 0:
+            return self._objects(t[1:-1], p, depth + 1, seen)
+        if _FULL_IDENT.match(t):
+            key = (self.lookup(t, p), t)
+            if key in seen or key in self.pushes:
+                return None
+            values = self.vals.get(key)
+            if not values:
+                return None
+            out = []
+            for value in values:
+                if len(value) != 1 or value[0][0] is None:
+                    return None
+                text0, pos0, kind0 = value[0]
+                got = (self._element_objects(text0, pos0, depth + 1, seen | {key}) if kind0 == "iter"
+                       else self._objects(text0, pos0, depth + 1, seen | {key}))
+                if got is None:
+                    return None
+                out.extend(got)
+            return out or None
+        if t[-1] == "]" and pairs.get(last, 0) > 0:
+            return self._element_objects(t[:pairs[last]], p, depth + 1, seen)
+        return None
+
+    def _mutated(self, name: str) -> bool:
+        """`name` gains elements other than by push or plain assignment
+        (xs[i] = ..., unshift, splice, fill, ...): its contents are not known."""
+        if name not in self._mutation_cache:
+            n = re.escape(name)
+            self._mutation_cache[name] = bool(re.search(
+                rf"(?<![\w$.]){n}\s*(?:\[[^\]]*\]\s*=(?![=>])|\.\s*(?:unshift|splice|fill|copyWithin|set)\s*\()",
+                self.m))
+        return self._mutation_cache[name]
+
+    def _element_objects(self, text: str, p: int, depth: int, seen: frozenset):
+        """Object literals the elements of the array expression `text` can be."""
+        t = text.strip()
+        if not t or depth > MAX_DEPTH:
+            return None
+        out = []
+        if t[0] == "[" and _pairs(mask(t)).get(len(t) - 1) == 0:
+            inner = t[1:-1]
+            for a, b in _split(mask(inner), ","):
+                if inner[a:b].strip():
+                    got = self._objects(inner[a:b], p, depth + 1, seen)
+                    if got is None:
+                        return None
+                    out.extend(got)
+            return out  # [] is a known empty array; pushes may fill it
+        if not _FULL_IDENT.match(t):
+            return None
+        key = (self.lookup(t, p), t)
+        if key in seen or self._mutated(t):
+            return None
+        for value in self.vals.get(key, []):
+            if len(value) != 1 or value[0][0] is None or value[0][2] != "expr":
+                return None
+            got = self._element_objects(value[0][0], value[0][1], depth + 1, seen | {key})
+            if got is None:
+                return None
+            out.extend(got)
+        for args, pos in self.pushes.get(key, []):
+            for a, b in _split(mask(args), ","):
+                if args[a:b].strip():
+                    got = self._objects(args[a:b], pos, depth + 1, seen | {key})
+                    if got is None:
+                        return None
+                    out.extend(got)
+        return out or None
 
     def _apply_method(self, base, name, args, p, depth, seen) -> List[str]:
         if not base:

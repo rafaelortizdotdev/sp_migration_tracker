@@ -1331,6 +1331,86 @@ class TestJsHelperFunctions:
         assert _shape(ddl) == ([], ["DW.A", "DW.B"], [], True)
 
 
+class TestJsPropertyOfKnownObject:
+    """`x.sql` reads only the objects x can be, not every `sql:` in the body."""
+
+    def test_unused_object_does_not_leak(self):
+        ddl = _js('var steps = [{sql: "INSERT INTO DW.T9 SELECT * FROM DW.T8"}];\n'
+                  'var docs = {sql: "TRUNCATE TABLE DW.DOC_ONLY"};\n'
+                  "for (var i = 0; i < steps.length; i++) {\n"
+                  "  var m = steps[i];\n  snowflake.execute({sqlText: m.sql});\n}")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_two_lists_each_loop_reads_its_own(self):
+        ddl = _js('var loads = [{sql: "INSERT INTO DW.A SELECT * FROM DW.SRC"}];\n'
+                  'var drafts = [{sql: "DELETE FROM DW.NEVER_RUN"}];\n'
+                  "for (const m of loads) { snowflake.execute({sqlText: m.sql}); }")
+        assert _shape(ddl) == (["DW.SRC"], ["DW.A"], [], False)
+
+    def test_foreach_callback_element(self):
+        ddl = _js('var jobs = [{name: "a", sql: "DELETE FROM DW.J1"}, {name: "b", sql: "DELETE FROM DW.J2"}];\n'
+                  'var other = {sql: "DELETE FROM DW.OTHER"};\n'
+                  "jobs.forEach(function (j) { snowflake.execute({sqlText: j.sql}); });")
+        assert _shape(ddl) == ([], ["DW.J1", "DW.J2"], [], False)
+
+    def test_direct_object_variable_and_shorthand(self):
+        ddl = _js('var sql = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\n'
+                  "var step = {sql};\n"
+                  'var spare = {sql: "DELETE FROM DW.SPARE"};\n'
+                  "snowflake.execute({sqlText: step.sql});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_pushed_objects_are_followed(self):
+        ddl = _js("var steps = [];\n"
+                  'steps.push({sql: "DELETE FROM DW.P1"});\n'
+                  'var unused = {sql: "DELETE FROM DW.UNUSED"};\n'
+                  "for (const s of steps) { snowflake.execute({sqlText: s.sql}); }")
+        assert _shape(ddl) == ([], ["DW.P1"], [], False)
+
+    def test_assigned_property_falls_back_to_every_value(self):
+        ddl = _js("var o = {};\n"
+                  'o.sql = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: o.sql});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_unknown_object_keeps_previous_behaviour(self):
+        ddl = _js("var m = JSON.parse(cfg);\n"
+                  'var known = {sql: "DELETE FROM DW.K1"};\n'
+                  "snowflake.execute({sqlText: m.sql});")
+        assert _shape(ddl) == ([], ["DW.K1"], [], False)
+
+    def test_spread_object_keeps_previous_behaviour(self):
+        ddl = _js('var base = {sql: "DELETE FROM DW.B1"};\n'
+                  "var step = {...base, name: 'x'};\n"
+                  "snowflake.execute({sqlText: step.sql});")
+        assert _shape(ddl) == ([], ["DW.B1"], [], False)
+
+    def test_known_object_without_the_property_is_dynamic(self):
+        ddl = _js('var step = {name: "x"};\n'
+                  'var other = {sql: "DELETE FROM DW.NOT_THIS"};\n'
+                  "snowflake.execute({sqlText: step.sql});")
+        assert _shape(ddl) == ([], [], [], True)
+
+    def test_array_filled_by_index_or_unshift_keeps_every_value(self):
+        for fill in ('steps[1] = {sql: "DELETE FROM DW.LATE"};',
+                     'steps.unshift({sql: "DELETE FROM DW.LATE"});'):
+            ddl = _js('var steps = [{sql: "DELETE FROM DW.EARLY"}];\n' + fill + "\n"
+                      "for (const s of steps) { snowflake.execute({sqlText: s.sql}); }")
+            assert _shape(ddl) == ([], ["DW.EARLY", "DW.LATE"], [], False), fill
+
+    def test_bracket_assigned_property_falls_back(self):
+        ddl = _js('var o = {sql: "DELETE FROM DW.OLD"};\n'
+                  "o['sql'] = \"DELETE FROM DW.NEW\";\n"
+                  'var spare = {sql: "DELETE FROM DW.SPARE"};\n'
+                  "snowflake.execute({sqlText: o.sql});")
+        assert _shape(ddl)[1] == ["DW.NEW", "DW.OLD", "DW.SPARE"]
+
+    def test_nested_key_is_not_a_top_level_property(self):
+        ddl = _js('var step = {sql: "DELETE FROM DW.TOP", meta: {sql: "DELETE FROM DW.NESTED"}};\n'
+                  "snowflake.execute({sqlText: step.sql});")
+        assert _shape(ddl) == ([], ["DW.TOP"], [], False)
+
+
 class TestCallInsideSqlString:
 
     def test_call_mentioned_in_a_message_is_text(self):

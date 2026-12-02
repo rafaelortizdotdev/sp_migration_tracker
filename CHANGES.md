@@ -4,7 +4,10 @@
 
 - Waves follow data flow: a procedure that writes a table now migrates before every object that reads it (previously a view and the loader that fills its table could share a wave). Calls and references stay hard ordering; a data-flow edge that would close a loop is dropped instead of creating a cycle, and a call always wins over data flow
 - Utility: a procedure that reads tables and writes tables (a loader) is never Utility, however many callers it has; log writers and read-only checks still are
+- JS: `m.sql` reads only the objects `m` can be (an object variable, a list element via `[i]`, `for...of`, `.forEach`, `.push`), so an unused `{sql: ...}` elsewhere in the body no longer adds tables; a spread, computed key, method, `xs[i] = ...`/`unshift`/`splice`, or any assignment to the property falls back to every value, as before. `o['sql'] = ...` is now read too
+- Verified, not in the suite: 9,000 generated object/list programs (no leak from unused lists, no crash) and 9,000 more general JS programs; 2,200-object scale check, waves endpoint as fast as before
 - Sample dataset: SP_LOAD_FACT_INVENTORY goes from Utility to Transformation; waves 31/30/6/3/3 become 31/13/9/4/10/3/3; edges and dynamic flags unchanged
+- Tests: 270 total
 
 ## Round 5: cross-browser, API docs, adversarial pass
 

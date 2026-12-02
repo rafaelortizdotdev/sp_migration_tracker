@@ -32,12 +32,12 @@ backend/
     static/vendor/       -> Vendored D3.js v7.9.0, Highlight.js v11.9.0 (no CDN)
 tests/
   conftest.py            -> In-memory SQLite with StaticPool
-  test_analyzer.py       -> 95 unit tests (classification, extraction, language, legacy)
+  test_analyzer.py       -> 152 unit tests (classification, extraction, language, legacy)
   test_api.py            -> 27 API integration tests
-  test_phase2.py         -> 29 virtual splitting tests (incl. split nodes across every view)
-  test_phase4.py         -> 20 migration waves, history, language/legacy API tests
+  test_phase2.py         -> 32 virtual splitting tests (incl. split nodes across every view)
+  test_phase4.py         -> 30 migration waves (incl. data flow), history, language/legacy API tests
   test_offline.py        -> 5 offline-asset tests (dashboard and /docs need no network)
-  test_robustness.py     -> 20 startup, importer and dashboard-consistency tests
+  test_robustness.py     -> 24 startup, importer and dashboard-consistency tests
 data/
   lab_dataset.json       -> Fictitious dataset: 31 procedures, 11 views, 31 tables (73 objects)
 ```
@@ -56,7 +56,7 @@ Procedures are classified by language:
 | `snowflake_scripting` | DECLARE/RESULTSET/LET/EXECUTE IMMEDIATE markers |
 | `sql` | Default when no other language markers found |
 
-JavaScript procedures are resolved statically (`backend/services/js_sql.py`): every value that can reach `sqlText` in `snowflake.createStatement` or `snowflake.execute` is analyzed, whether it is an inline literal, a variable, a concatenation, a ternary, an array element (`[i]`, `for...of`, `.forEach`, `.push`), an object property (`m.sql`) or a simple string method (`.replace`, `.toUpperCase`, ...). Variables follow JavaScript scoping (functions, parameters, `let`/`const` blocks), and a helper function's parameters take the arguments of every call (`function run(sql) {...}; run("INSERT ...")`, arrows and object methods included). Values only known at runtime become a placeholder; tables touching it are dropped whole, never truncated. A procedure is flagged as dynamic SQL when a statement contains such a placeholder or is assembled at runtime from non-literal parts. If resolution ever fails, the procedure falls back to inline `sqlText` literals.
+JavaScript procedures are resolved statically (`backend/services/js_sql.py`): every value that can reach `sqlText` in `snowflake.createStatement` or `snowflake.execute` is analyzed, whether it is an inline literal, a variable, a concatenation, a ternary, an array element (`[i]`, `for...of`, `.forEach`, `.push`), an object property (`m.sql` reads only the objects `m` can be: the elements of the list it iterates, including `.push`ed ones; if that is not certain, every `sql:` value in the body is used) or a simple string method (`.replace`, `.toUpperCase`, ...). Variables follow JavaScript scoping (functions, parameters, `let`/`const` blocks), and a helper function's parameters take the arguments of every call (`function run(sql) {...}; run("INSERT ...")`, arrows and object methods included). Values only known at runtime become a placeholder; tables touching it are dropped whole, never truncated. A procedure is flagged as dynamic SQL when a statement contains such a placeholder or is assembled at runtime from non-literal parts. If resolution ever fails, the procedure falls back to inline `sqlText` literals.
 
 ### Object Classification
 
@@ -135,7 +135,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-245 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
+270 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
 
 ## Data Import
 
