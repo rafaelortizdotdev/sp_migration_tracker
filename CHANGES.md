@@ -1,5 +1,25 @@
 # Changelog
 
+## Pre-defense deep test, round 2
+
+- History timestamps are sent as UTC with an offset, so the dashboard shows local time (were off by the UTC offset)
+- `.dockerignore` keeps proprietary inputs, local databases and `kpi/` out of images; containers import the sample data before serving
+- Analyzer: audit columns such as `ETL_UPDATED_AT` no longer trigger "ETL Control"; concatenated dynamic SQL no longer yields a bogus `DW.` table; `CREATE TABLE ... AS` counts as a write
+- Clusters: tables read or written by any object are no longer listed as orphans (STANDALONE held all 31 tables)
+- Split nodes: `EXECUTE AS CALLER` is no longer treated as a CALL; LOGIC keeps the parent's reads in the graph; list and detail agree on LOC
+- Dashboard: singular "1 object"
+- Tests: 187 total
+
+## Pre-defense deep test
+
+- Split nodes work in every view: their detail and history open (Unsplit is reachable from the UI), they appear in migration waves, callers of a split procedure follow its ORCH node, and header totals match inventory rows
+- Status is disabled on split nodes (it belongs to the original object) with an explanatory API error
+- Dashboard: status changes refresh the migration waves, the graph rebuilds after split/unsplit, Escape closes the code viewer, empty inventory explains how to load data
+- Clusters skip split (hidden) objects
+- Importer: rejects malformed files with a one-line error instead of a traceback; sqlglot parser warnings no longer flood the console
+- Default database path resolves inside the repo, so the app starts from any working directory
+- Tests: 10 new split-node tests in `test_phase2.py`, `test_robustness.py` (12) (174 total)
+
 ## Pre-defense hardening
 
 - Migration waves now include read dependencies: views and procedures land after the tables and views they read (previously every view sat in Wave 0)

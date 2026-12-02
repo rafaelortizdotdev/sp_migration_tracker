@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 import json
+import re
 
 from backend.database import get_db
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
@@ -158,7 +159,7 @@ async def get_split_preview(name: str, db: Session = Depends(get_db)):
     targets = json.loads(obj.target_tables) if obj.target_tables else []
     ddl = obj.ddl or ""
 
-    orch_lines = [l for l in ddl.split("\n") if "CALL" in l.upper()]
+    orch_lines = [l for l in ddl.split("\n") if re.search(r"\bCALL\b", l, re.IGNORECASE)]
     logic_lines = [l for l in ddl.split("\n") if any(op in l.upper() for op in ["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE"])]
 
     return {

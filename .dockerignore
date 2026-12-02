@@ -1,0 +1,9 @@
+# Never ship proprietary inputs or local state into an image.
+data/*
+!data/lab_dataset.json
+kpi/
+docs/
+.git/
+**/__pycache__/
+.pytest_cache/
+*.db

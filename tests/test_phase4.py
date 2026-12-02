@@ -282,6 +282,14 @@ class TestObjectHistory:
         data = r.json()
         assert data[0]["timestamp"] is not None
 
+    def test_history_timestamp_is_utc_aware(self):
+        """SQLite stores UTC; without an offset browsers would show it as local time."""
+        from datetime import datetime, timezone
+        client.patch("/api/objects/SP_LOAD_SALES/status", json={"status": "Blocked"})
+        ts = datetime.fromisoformat(client.get("/api/objects/SP_LOAD_SALES/history").json()[0]["timestamp"])
+        assert ts.utcoffset().total_seconds() == 0
+        assert abs((datetime.now(timezone.utc) - ts).total_seconds()) < 120
+
 
 class TestLanguageLegacyInAPI:
 

@@ -982,3 +982,39 @@ class TestLegacyFlag:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# ---------------------------------------------------------------------------
+# Pre-defense review findings
+# ---------------------------------------------------------------------------
+
+def _proc(body, name="SP_T"):
+    return (f"CREATE OR REPLACE PROCEDURE DW.{name}()\nRETURNS STRING\nLANGUAGE SQL\n"
+            f"EXECUTE AS CALLER\nAS $$\n{body}\n$$;")
+
+
+class TestReviewFindings:
+
+    def test_concatenated_dynamic_target_is_not_a_table(self):
+        ddl = _proc("LET q STRING := 'INSERT INTO DW.' || :tbl || ' SELECT * FROM STG.X';\n"
+                    "EXECUTE IMMEDIATE :q;")
+        r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T"])
+        assert all(t and not t.endswith(".") for t in r["target_tables"])
+        assert all(d and not d.endswith(".") for d in r["dependencies"])
+
+    def test_audit_columns_do_not_make_etl_control(self):
+        ddl = _proc("UPDATE DW.DIM_X SET etl_updated_at = CURRENT_TIMESTAMP();\nCALL DW.SP_LOG('done');")
+        category, _ = SQLAnalyzer.classify_procedure("SP_T", ddl, call_count=1, called_by_count=0)
+        assert category != "ETL Control"
+
+    def test_batch_control_table_is_still_etl_control(self):
+        ddl = _proc("UPDATE CONTROL.ETL_BATCH SET status = 'DONE';\nCALL DW.SP_LOG('done');")
+        category, _ = SQLAnalyzer.classify_procedure("SP_T", ddl, call_count=1, called_by_count=0)
+        assert category == "ETL Control"
+
+    def test_create_table_as_is_a_write_not_a_read(self):
+        ddl = _proc("CREATE OR REPLACE TABLE DW.T9 AS SELECT * FROM DW.S1;")
+        r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T"])
+        assert "DW.T9" in r["target_tables"]
+        assert "DW.T9" not in r["dependencies"]
+        assert "DW.S1" in r["dependencies"]

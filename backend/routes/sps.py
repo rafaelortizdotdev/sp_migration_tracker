@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
 import json
+import re
+from datetime import datetime, timezone
 
 from backend.database import get_db
 from collections import defaultdict, deque
@@ -59,6 +61,13 @@ class StatsResponse(BaseModel):
     by_status: dict
 
 
+def _utc_iso(ts: Optional[datetime]) -> Optional[str]:
+    """SQLite stores CURRENT_TIMESTAMP as naive UTC; mark it so browsers convert to local time."""
+    if ts is None:
+        return None
+    return (ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)).isoformat()
+
+
 def _json_load(val: Optional[str]) -> list:
     if not val:
         return []
@@ -93,6 +102,68 @@ def _obj_to_dict(obj: SourceObject, status_val: str, include_deps: bool = False)
     if include_deps:
         d["ddl"] = obj.ddl or ""
     return d
+
+
+def _hidden_ids(db: Session) -> set:
+    return {s.source_object_id for s in db.query(MigrationState).filter(MigrationState.is_hidden == True).all()}
+
+
+def _virtual_rows(db: Session) -> list:
+    return db.query(VirtualNode, SourceObject).join(
+        SourceObject, VirtualNode.parent_object_id == SourceObject.id
+    ).all()
+
+
+def _split_redirects(vns: list) -> dict:
+    """Upper-cased name of each split parent -> its orchestrator node, so references to
+    the hidden parent (e.g. a CALL from another procedure) resolve to what replaced it."""
+    return {parent.name.upper(): vn.name for vn, parent in vns if vn.node_type == "orchestrator"}
+
+
+_CALL_LINE = re.compile(r"\bCALL\b", re.IGNORECASE)  # not CALLER (EXECUTE AS CALLER)
+
+
+def _clean(ref: str) -> str:
+    return ref.split(".")[-1].strip('"').upper()
+
+
+def _virtual_detail(db: Session, name: str) -> Optional[dict]:
+    row = db.query(VirtualNode, SourceObject).join(
+        SourceObject, VirtualNode.parent_object_id == SourceObject.id
+    ).filter(VirtualNode.name == name).first()
+    if not row:
+        return None
+    vn, parent = row
+    lines = (parent.ddl or "").split("\n")
+    if vn.node_type == "orchestrator":
+        body = [l for l in lines if _CALL_LINE.search(l)]
+        deps: list = []
+    else:
+        body = [l for l in lines if not _CALL_LINE.search(l)]
+        deps = _json_load(parent.dependencies)
+    header = f"-- Virtual {vn.node_type} node split from {parent.name}\n"
+    return {
+        "name": vn.name,
+        "object_type": parent.object_type,
+        "schema_name": parent.schema_name or "",
+        "category": vn.node_type.capitalize() if vn.node_type else "Unknown",
+        "reason": f"Virtual node split from {parent.name}",
+        "loc": len([l for l in body if l.strip()]),
+        "calls": _json_load(vn.inherited_calls),
+        "called_by": 0,
+        "target_tables": _json_load(vn.inherited_tables),
+        "dependencies": deps,
+        "migration_status": "Not Started",
+        "is_virtual": True,
+        "parent_name": parent.name,
+        "language": parent.language,
+        "has_dynamic_sql": parent.has_dynamic_sql or False,
+        "parse_method": parent.parse_method,
+        "is_legacy": parent.is_legacy or False,
+        "legacy_reason": parent.legacy_reason or "",
+        "references_legacy": parent.references_legacy or False,
+        "ddl": header + "\n".join(body),
+    }
 
 
 @router.get("/objects", response_model=List[ObjectResponse])
@@ -142,27 +213,10 @@ async def list_objects(
             continue
         if search and search.lower() not in vn.name.lower():
             continue
-        items.append({
-            "name": vn.name,
-            "object_type": vn_type,
-            "schema_name": parent.schema_name or "",
-            "category": vn_cat,
-            "reason": f"Virtual node split from {parent.name}",
-            "loc": 0,
-            "calls": _json_load(vn.inherited_calls),
-            "called_by": 0,
-            "target_tables": _json_load(vn.inherited_tables),
-            "dependencies": [],
-            "migration_status": vn_status,
-            "is_virtual": True,
-            "parent_name": parent.name,
-            "language": parent.language,
-            "has_dynamic_sql": parent.has_dynamic_sql or False,
-            "parse_method": parent.parse_method,
-            "is_legacy": parent.is_legacy or False,
-            "legacy_reason": parent.legacy_reason or "",
-            "references_legacy": parent.references_legacy or False,
-        })
+        detail = _virtual_detail(db, vn.name)
+        detail.pop("ddl")
+        detail["dependencies"] = []
+        items.append(detail)
 
     return items
 
@@ -171,6 +225,9 @@ async def list_objects(
 async def get_object(name: str, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
+        virtual = _virtual_detail(db, name)
+        if virtual:
+            return virtual
         raise HTTPException(status_code=404, detail="Object not found")
     state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
     return _obj_to_dict(obj, state.status if state else "Not Started", include_deps=True)
@@ -183,6 +240,8 @@ async def update_status(name: str, update: StatusUpdate, db: Session = Depends(g
 
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
+        if db.query(VirtualNode).filter(VirtualNode.name == name).first():
+            raise HTTPException(status_code=400, detail="Virtual nodes have no status of their own; unsplit to track the original object.")
         raise HTTPException(status_code=404, detail="Object not found")
 
     state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
@@ -217,7 +276,7 @@ async def update_status(name: str, update: StatusUpdate, db: Session = Depends(g
 
 @router.get("/stats", response_model=StatsResponse)
 async def get_stats(db: Session = Depends(get_db)):
-    hidden_ids = {s.source_object_id for s in db.query(MigrationState).filter(MigrationState.is_hidden == True).all()}
+    hidden_ids = _hidden_ids(db)
     objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
     statuses = {s.source_object_id: s.status for s in db.query(MigrationState).all()}
 
@@ -235,15 +294,25 @@ async def get_stats(db: Session = Depends(get_db)):
         st = statuses.get(obj.id, "Not Started")
         by_status[st] = by_status.get(st, 0) + 1
 
-    return {"total": len(objects), "by_type": by_type, "by_category": by_category, "by_status": by_status}
+    # Virtual nodes stand in for their hidden parent, so counts match the inventory rows.
+    vns = _virtual_rows(db)
+    for vn, parent in vns:
+        t = parent.object_type or "unknown"
+        by_type[t] = by_type.get(t, 0) + 1
+        cat = vn.node_type.capitalize() if vn.node_type else "Unknown"
+        by_category[cat] = by_category.get(cat, 0) + 1
+        by_status["Not Started"] = by_status.get("Not Started", 0) + 1
+
+    return {"total": len(objects) + len(vns), "by_type": by_type, "by_category": by_category, "by_status": by_status}
 
 
 @router.get("/edges")
 async def get_edges(db: Session = Depends(get_db)):
     """Call graph edges (procedure→procedure) + dependency edges (view/proc→table/view)."""
-    hidden_ids = {s.source_object_id for s in db.query(MigrationState).filter(MigrationState.is_hidden == True).all()}
+    hidden_ids = _hidden_ids(db)
     objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
-    name_map = {o.name.upper(): o.name for o in objects}
+    vns = _virtual_rows(db)
+    name_map = {**_split_redirects(vns), **{o.name.upper(): o.name for o in objects}}
     edges = []
 
     for obj in objects:
@@ -266,9 +335,6 @@ async def get_edges(db: Session = Depends(get_db)):
                 edges.append({"source": obj.name, "target": name_map[clean], "type": "reads_from"})
 
     # Virtual node edges
-    vns = db.query(VirtualNode, SourceObject).join(
-        SourceObject, VirtualNode.parent_object_id == SourceObject.id
-    ).all()
     for vn, parent in vns:
         for callee in _json_load(vn.inherited_calls):
             clean = callee.split(".")[-1].strip('"').upper()
@@ -278,6 +344,11 @@ async def get_edges(db: Session = Depends(get_db)):
             clean = tgt.split(".")[-1].strip('"').upper()
             if clean in name_map:
                 edges.append({"source": vn.name, "target": name_map[clean], "type": "writes_to"})
+        if vn.node_type != "orchestrator":
+            for dep in _json_load(parent.dependencies):
+                clean = _clean(dep)
+                if clean in name_map:
+                    edges.append({"source": vn.name, "target": name_map[clean], "type": "reads_from"})
 
     return edges
 
@@ -285,9 +356,11 @@ async def get_edges(db: Session = Depends(get_db)):
 @router.get("/clusters")
 async def get_clusters(db: Session = Depends(get_db)):
     """Orphan objects grouped by primary target table."""
-    objects = db.query(SourceObject).all()
+    hidden_ids = _hidden_ids(db)
+    objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
 
     connected = set()
+    referenced = set()
     for obj in objects:
         calls = _json_load(obj.calls)
         deps = _json_load(obj.dependencies)
@@ -296,6 +369,8 @@ async def get_clusters(db: Session = Depends(get_db)):
             connected.update(calls)
         if deps and obj.object_type == "view":
             connected.add(obj.name)
+        referenced.update(_clean(r) for r in _json_load(obj.target_tables) + deps)
+    connected.update(o.name for o in objects if o.object_type == "table" and o.name.upper() in referenced)
 
     clusters: dict = {}
     for obj in objects:
@@ -312,20 +387,36 @@ async def get_clusters(db: Session = Depends(get_db)):
 
 @router.get("/waves")
 async def get_migration_waves(db: Session = Depends(get_db)):
-    """Topological sort into migration waves using Kahn's algorithm."""
-    hidden_ids = {s.source_object_id for s in db.query(MigrationState).filter(MigrationState.is_hidden == True).all()}
+    """Topological sort into migration waves using Kahn's algorithm.
+    Split objects are replaced by their virtual ORCH/LOGIC nodes."""
+    hidden_ids = _hidden_ids(db)
     objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
-    name_map = {o.name.upper(): o.name for o in objects}
-    all_names = set(name_map.values())
+    vns = _virtual_rows(db)
+    statuses = {s.source_object_id: s.status for s in db.query(MigrationState).all()}
+
+    info = {
+        o.name: {"object_type": o.object_type, "category": o.category,
+                 "migration_status": statuses.get(o.id, "Not Started"),
+                 "refs": _json_load(o.calls) + _json_load(o.target_tables) + _json_load(o.dependencies)}
+        for o in objects
+    }
+    for vn, parent in vns:
+        refs = _json_load(vn.inherited_calls) + _json_load(vn.inherited_tables)
+        if vn.node_type != "orchestrator":
+            refs += _json_load(parent.dependencies)
+        info[vn.name] = {"object_type": parent.object_type,
+                         "category": vn.node_type.capitalize() if vn.node_type else "Unknown",
+                         "migration_status": "Not Started", "refs": refs}
+
+    name_map = {**_split_redirects(vns), **{n.upper(): n for n in info}}
+    all_names = set(info)
 
     adj: dict = defaultdict(set)
     in_degree: dict = {n: 0 for n in all_names}
 
-    for obj in objects:
-        src = obj.name
-        refs = _json_load(obj.calls) + _json_load(obj.target_tables) + _json_load(obj.dependencies)
-        for ref in refs:
-            tgt = name_map.get(ref.split(".")[-1].strip('"').upper())
+    for src, meta in info.items():
+        for ref in meta["refs"]:
+            tgt = name_map.get(_clean(ref))
             if tgt and tgt != src and src not in adj[tgt]:
                 adj[tgt].add(src)
                 in_degree[src] += 1
@@ -348,30 +439,23 @@ async def get_migration_waves(db: Session = Depends(get_db)):
 
     cycle_members = sorted(n for n in all_names if n not in visited)
 
-    obj_map = {o.name: o for o in objects}
-    statuses = {s.source_object_id: s.status for s in db.query(MigrationState).all()}
-
-    wave_data = []
-    for i, wave in enumerate(waves):
-        items = []
-        for name in wave:
-            o = obj_map.get(name)
-            if o:
-                items.append({
-                    "name": o.name,
-                    "object_type": o.object_type,
-                    "category": o.category,
-                    "migration_status": statuses.get(o.id, "Not Started"),
-                })
-        wave_data.append({"wave": i, "objects": items})
+    wave_data = [
+        {"wave": i, "objects": [
+            {"name": n, **{k: v for k, v in info[n].items() if k != "refs"}} for n in wave
+        ]}
+        for i, wave in enumerate(waves)
+    ]
 
     return {"waves": wave_data, "cycles": cycle_members}
 
 
 @router.get("/objects/{name}/history")
 async def get_object_history(name: str, db: Session = Depends(get_db)):
-    """Return ChangeLog entries for a named object."""
+    """Return ChangeLog entries for a named object (a virtual node shows its parent's)."""
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
+    if not obj:
+        vn = db.query(VirtualNode).filter(VirtualNode.name == name).first()
+        obj = db.get(SourceObject, vn.parent_object_id) if vn else None
     if not obj:
         raise HTTPException(status_code=404, detail="Object not found")
 
@@ -388,7 +472,7 @@ async def get_object_history(name: str, db: Session = Depends(get_db)):
             "old_state": log.old_state,
             "new_state": log.new_state,
             "user": log.user,
-            "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+            "timestamp": _utc_iso(log.timestamp),
         }
         for log in logs
     ]

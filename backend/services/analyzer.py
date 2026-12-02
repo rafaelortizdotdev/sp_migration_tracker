@@ -3,6 +3,7 @@ SQL Object Analyzer — classifies and extracts metadata from Snowflake DDL
 using sqlglot for AST-based parsing (procedures, views, tables).
 """
 import hashlib
+import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -11,6 +12,10 @@ from sqlglot import exp
 
 
 DIALECT = "snowflake"
+
+# Unsupported statements (CALL, EXECUTE IMMEDIATE) are expected and handled by the
+# regex fallback; keep sqlglot's per-statement warnings off the console.
+logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 
 class SQLAnalyzer:
@@ -133,6 +138,12 @@ class SQLAnalyzer:
                 tgt = node.find(exp.Table)
                 if tgt:
                     name = cls._normalize_table(tgt)
+                    if name:
+                        tables.add(name)
+            for create in stmt.find_all(exp.Create):
+                if str(create.args.get("kind") or "").upper() == "TABLE":
+                    tgt = create.this.find(exp.Table) if isinstance(create.this, exp.Expression) else None
+                    name = cls._normalize_table(tgt) if tgt else None
                     if name:
                         tables.add(name)
             for cmd in stmt.find_all(exp.Command):
@@ -258,7 +269,9 @@ class SQLAnalyzer:
         body = cls._strip_comments(cls._extract_body_sql(ddl))
         sql_ops = cls._count_sql_ops(body)
 
-        has_control = bool(re.search(r'\bCONTROL\b|\bETL_|\bBATCH_ID|\bJOB_ID', body, re.IGNORECASE))
+        has_control = bool(re.search(
+            r'\bCONTROL\b|\bETL_(?!(?:CREATED|UPDATED|LOADED|INSERTED|MODIFIED)_(?:AT|TS|DATE)\b)|\bBATCH_ID|\bJOB_ID',
+            body, re.IGNORECASE))
         has_scheduler_kw = bool(re.search(r'REFRESH|BATCH|DAILY|SYNC|LOAD_ALL|SCHEDULER', name, re.IGNORECASE))
 
         is_root = call_count > 0 and called_by_count == 0
@@ -487,8 +500,8 @@ class SQLAnalyzer:
         for p in patterns:
             for m in re.findall(p, ddl, re.IGNORECASE):
                 clean = m.strip().strip('"').upper()
-                if not clean.startswith("$") and "(" not in clean:
-                    parts = clean.split(".")
+                parts = clean.split(".")
+                if not clean.startswith("$") and "(" not in clean and all(parts):
                     targets.add(".".join(parts[-2:]) if len(parts) >= 2 else parts[-1])
         return targets
 
@@ -497,7 +510,8 @@ class SQLAnalyzer:
         skip = {"SELECT", "WHERE", "GROUP", "ORDER", "HAVING", "LIMIT",
                 "TABLE", "VALUES", "SET", "LATERAL", ""}
         tables = re.findall(r'(?:FROM|JOIN)\s+([a-zA-Z0-9_."]+)', ddl, re.IGNORECASE)
-        return {t.strip().upper() for t in tables if t.strip().upper() not in skip}
+        names = {t.strip().strip('"').upper() for t in tables}
+        return {t for t in names if t not in skip and all(t.split("."))}
 
     # -------------------------------------------------------------------
     # Utility

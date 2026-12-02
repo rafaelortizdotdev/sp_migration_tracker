@@ -231,6 +231,7 @@
             font-size: 12px;
             cursor: pointer;
         }
+        .status-select:disabled { opacity: 0.5; cursor: not-allowed; }
 
         /* Code viewer btn */
         .btn-view {
@@ -687,6 +688,14 @@ async function init() {
     try { renderPipelines(objects, edges, clusters); } catch(e) { console.error('Pipelines:', e); }
     try { renderWaves(waves); } catch(e) { console.error('Waves:', e); }
     _graphData = { objects, edges, clusters };
+    if (_graphInitialized) {
+        document.getElementById('graph-container').innerHTML = '';
+        _graphInitialized = false;
+        if (document.getElementById('tab-graph').classList.contains('active')) {
+            _graphInitialized = true;
+            try { initGraph(objects, edges, clusters); } catch(e) { console.error('Graph:', e); }
+        }
+    }
 }
 
 // ---- Header & Progress ----
@@ -757,6 +766,12 @@ function renderInventory() {
     document.getElementById('filterCount').textContent = `${filtered.length} of ${allObjects.length}`;
 
     const tbody = document.getElementById('inventoryBody');
+    if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="9" style="color:var(--text-muted);padding:24px;text-align:center">${
+            allObjects.length ? 'No objects match the current filters.'
+                              : 'No objects loaded. Run <code>python import_data.py</code> and reload this page.'}</td></tr>`;
+        return;
+    }
     tbody.innerHTML = filtered.map(o => {
         const flags = [];
         if (o.is_legacy) flags.push(`<span class="flag-badge flag-legacy" title="${esc(o.legacy_reason||'')}">Legacy</span>`);
@@ -773,7 +788,8 @@ function renderInventory() {
                 title="${esc((o.target_tables||[]).join(', '))}">${(o.target_tables||[]).join(', ') || '-'}</td>
             <td>${o.loc}</td>
             <td>
-                <select class="status-select" data-name="${esc(o.name)}" onchange="updateStatus(this)">
+                <select class="status-select" data-name="${esc(o.name)}" onchange="updateStatus(this)"
+                    ${o.is_virtual ? `disabled title="Virtual node from ${esc(o.parent_name||'')}: unsplit to track status"` : ''}>
                     ${['Not Started','In Progress','Migrated','Blocked','Deprecated'].map(s =>
                         `<option value="${s}" ${o.migration_status===s?'selected':''}>${s}</option>`
                     ).join('')}
@@ -784,6 +800,7 @@ function renderInventory() {
     }).join('');
 }
 
+function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
 function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML.replace(/'/g,'&#39;').replace(/"/g,'&quot;'); }
 function langLabel(l) { return l === 'snowflake_scripting' ? 'SF Script' : l === 'javascript' ? 'JS' : (l || '').toUpperCase(); }
 
@@ -821,8 +838,9 @@ async function updateStatus(sel) {
     }
     const obj = allObjects.find(o => o.name === name);
     if (obj) obj.migration_status = status;
-    const stats = await fetchJSON(`${API}/stats`);
+    const [stats, waves] = await Promise.all([fetchJSON(`${API}/stats`), fetchJSON(`${API}/waves`)]);
     renderProgress(stats);
+    renderWaves(waves);
 }
 
 // ---- Code Viewer ----
@@ -918,6 +936,9 @@ async function unsplitObject(parentName) {
 document.getElementById('modalClose').addEventListener('click', () => {
     document.getElementById('codeModal').classList.remove('open');
 });
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') document.getElementById('codeModal').classList.remove('open');
+});
 document.getElementById('codeModal').addEventListener('click', e => {
     if (e.target === e.currentTarget) e.currentTarget.classList.remove('open');
 });
@@ -972,7 +993,7 @@ function renderPipelines(objects, edges, clusters) {
         clustersEl.innerHTML = clusterKeys.map(table => {
             const sps = clusters[table];
             return `<div class="pipeline-card">
-                <h4>Target: ${esc(table)} <span style="font-weight:400;color:var(--text-muted)">(${sps.length} objects)</span></h4>
+                <h4>Target: ${esc(table)} <span style="font-weight:400;color:var(--text-muted)">(${plural(sps.length, 'object')})</span></h4>
                 <div>${sps.map(s =>
                     `<span class="pipeline-node" onclick="viewCode('${esc(s)}')">${esc(s)}</span>`
                 ).join('')}</div>
@@ -998,7 +1019,7 @@ function renderWaves(data) {
         if (wave.objects.length === 0) continue;
         html += `<div class="wave-card">
             <h4><span class="wave-num">${wave.wave}</span> Wave ${wave.wave}
-                <span style="font-weight:400;color:var(--text-muted);font-size:12px">${wave.objects.length} objects</span></h4>
+                <span style="font-weight:400;color:var(--text-muted);font-size:12px">${plural(wave.objects.length, 'object')}</span></h4>
             <div class="wave-items">
                 ${wave.objects.map(o => `
                     <span class="wave-item" onclick="viewCode('${esc(o.name)}')">
@@ -1052,11 +1073,11 @@ function initGraph(objects, edges, clusters) {
 
     let currentLabels = null;
 
-    showLabels.addEventListener('change', () => {
+    showLabels.onchange = () => {
         if (currentLabels) {
             currentLabels.style('display', showLabels.checked ? 'block' : 'none');
         }
-    });
+    };
 
     function buildGraph() {
         g.selectAll('*').remove();
@@ -1193,8 +1214,8 @@ function initGraph(objects, edges, clusters) {
     }
 
     buildGraph();
-    showDeps.addEventListener('change', () => buildGraph());
-    showClustersChk.addEventListener('change', () => buildGraph());
+    showDeps.onchange = () => buildGraph();
+    showClustersChk.onchange = () => buildGraph();
 }
 
 // Boot

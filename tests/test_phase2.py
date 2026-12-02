@@ -190,5 +190,155 @@ class TestSplitUnsplit:
         assert r.status_code == 404
 
 
+def _split():
+    assert client.post("/api/nodes/REFRESH_INVENTORY/split", json={"user": "test"}).status_code == 200
+
+
+def _wave_of(name):
+    for w in client.get("/api/waves").json()["waves"]:
+        if any(o["name"] == name for o in w["objects"]):
+            return w["wave"]
+    return None
+
+
+def _add_object(name, calls="[]", is_hidden=False):
+    db = TestSession()
+    obj = SourceObject(name=name, object_type="procedure", schema_name="DW", ddl="SELECT 1;",
+                       category="Orchestrator", reason="test", loc=1, calls=calls,
+                       target_tables="[]", dependencies="[]", source_hash=name)
+    db.add(obj)
+    db.flush()
+    db.add(MigrationState(source_object_id=obj.id, status="Not Started", is_hidden=is_hidden))
+    db.commit()
+    db.close()
+
+
+class TestVirtualNodesAcrossViews:
+    """After a split, every view of the app must treat ORCH/LOGIC as real nodes."""
+
+    def test_orch_detail_shows_only_calls(self):
+        _split()
+        r = client.get("/api/objects/REFRESH_INVENTORY_ORCH")
+        assert r.status_code == 200
+        d = r.json()
+        assert d["is_virtual"] is True
+        assert d["parent_name"] == "REFRESH_INVENTORY"
+        assert d["category"] == "Orchestrator"
+        assert "CALL UPDATE_AGGREGATES" in d["ddl"]
+        assert "INSERT" not in d["ddl"]
+
+    def test_logic_detail_shows_only_sql(self):
+        _split()
+        d = client.get("/api/objects/REFRESH_INVENTORY_LOGIC").json()
+        assert d["is_virtual"] is True
+        assert "INSERT INTO DW.FACT_INV" in d["ddl"]
+        assert "CALL" not in d["ddl"].split("\n", 1)[1]
+        assert d["target_tables"] == ["DW.FACT_INV"]
+        assert d["dependencies"] == ["STAGING.INV"]
+
+    def test_unknown_name_still_404(self):
+        _split()
+        assert client.get("/api/objects/REFRESH_INVENTORY_NOPE").status_code == 404
+
+    def test_virtual_node_status_change_explains(self):
+        _split()
+        r = client.patch("/api/objects/REFRESH_INVENTORY_LOGIC/status", json={"status": "Migrated"})
+        assert r.status_code == 400
+        assert "unsplit" in r.json()["detail"]
+
+    def test_virtual_node_history_is_parents(self):
+        _split()
+        r = client.get("/api/objects/REFRESH_INVENTORY_ORCH/history")
+        assert r.status_code == 200
+        assert [h["action"] for h in r.json()] == ["split"]
+
+    def test_waves_replace_parent_with_virtual_nodes(self):
+        _split()
+        assert _wave_of("REFRESH_INVENTORY") is None
+        assert _wave_of("REFRESH_INVENTORY_LOGIC") is not None
+        assert _wave_of("REFRESH_INVENTORY_ORCH") > _wave_of("UPDATE_AGGREGATES")
+
+    def test_caller_of_split_parent_follows_orch(self):
+        _add_object("NIGHTLY_MASTER", calls='["DW.REFRESH_INVENTORY"]')
+        _split()
+        assert _wave_of("NIGHTLY_MASTER") > _wave_of("REFRESH_INVENTORY_ORCH")
+        edges = client.get("/api/edges").json()
+        assert {"source": "NIGHTLY_MASTER", "target": "REFRESH_INVENTORY_ORCH", "type": "calls"} in edges
+        assert not [e for e in edges if "REFRESH_INVENTORY" in (e["source"], e["target"])]
+
+    def test_unsplit_restores_waves(self):
+        _split()
+        client.post("/api/nodes/REFRESH_INVENTORY/unsplit", json={"user": "test"})
+        assert _wave_of("REFRESH_INVENTORY") is not None
+        assert _wave_of("REFRESH_INVENTORY_ORCH") is None
+        assert client.get("/api/waves").json()["cycles"] == []
+
+    def test_stats_total_matches_inventory_rows(self):
+        before = client.get("/api/stats").json()["total"]
+        _split()
+        stats = client.get("/api/stats").json()
+        assert stats["total"] == len(client.get("/api/objects").json()) == before + 1
+        assert stats["by_category"]["Orchestrator"] == 1
+        assert "Hybrid" not in stats["by_category"]
+        assert sum(stats["by_status"].values()) == stats["total"]
+
+    def test_clusters_skip_hidden_objects(self):
+        _add_object("LONE_VISIBLE")
+        _add_object("LONE_HIDDEN", is_hidden=True)
+        members = {m for ms in client.get("/api/clusters").json().values() for m in ms}
+        assert "LONE_VISIBLE" in members
+        assert "LONE_HIDDEN" not in members
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def _add_hybrid_with_reads():
+    db = TestSession()
+    obj = SourceObject(
+        name="ARCHIVE_JOB", object_type="procedure", schema_name="DW",
+        ddl="CREATE PROCEDURE DW.ARCHIVE_JOB()\nRETURNS STRING\nLANGUAGE SQL\nEXECUTE AS CALLER\nAS $$\n"
+            "INSERT INTO DW.ARCH SELECT * FROM DW.SRC;\nCALL UPDATE_AGGREGATES();\n$$;",
+        category="Hybrid", reason="t", loc=8, calls='["UPDATE_AGGREGATES"]', called_by=0,
+        target_tables='["DW.ARCH"]', dependencies='["DW.SRC"]', source_hash="h")
+    src = SourceObject(name="SRC", object_type="table", schema_name="DW", ddl="CREATE TABLE DW.SRC (id INT);",
+                       category="Table", reason="t", loc=1, calls="[]", target_tables="[]",
+                       dependencies="[]", source_hash="s")
+    db.add_all([obj, src])
+    db.commit()
+    db.close()
+
+
+class TestSplitReviewFindings:
+
+    def test_orch_code_excludes_execute_as_caller(self):
+        _add_hybrid_with_reads()
+        client.post("/api/nodes/ARCHIVE_JOB/split", json={})
+        orch = client.get("/api/objects/ARCHIVE_JOB_ORCH").json()["ddl"]
+        logic = client.get("/api/objects/ARCHIVE_JOB_LOGIC").json()["ddl"]
+        assert "CALLER" not in orch and "CALL UPDATE_AGGREGATES" in orch
+        assert "EXECUTE AS CALLER" in logic
+
+    def test_split_preview_excludes_execute_as_caller(self):
+        _add_hybrid_with_reads()
+        sample = client.get("/api/nodes/ARCHIVE_JOB/split-preview").json()["orch_preview"]["sample_code"]
+        assert sample.strip() == "CALL UPDATE_AGGREGATES();"
+
+    def test_list_and_detail_agree_on_virtual_loc(self):
+        _add_hybrid_with_reads()
+        client.post("/api/nodes/ARCHIVE_JOB/split", json={})
+        listed = {o["name"]: o["loc"] for o in client.get("/api/objects").json()}
+        for name in ("ARCHIVE_JOB_ORCH", "ARCHIVE_JOB_LOGIC"):
+            assert listed[name] == client.get(f"/api/objects/{name}").json()["loc"] > 0
+
+    def test_logic_node_keeps_parent_reads_in_graph(self):
+        _add_hybrid_with_reads()
+        client.post("/api/nodes/ARCHIVE_JOB/split", json={})
+        edges = client.get("/api/edges").json()
+        assert {"source": "ARCHIVE_JOB_LOGIC", "target": "SRC", "type": "reads_from"} in edges
+
+    def test_referenced_tables_are_not_orphans(self):
+        _add_hybrid_with_reads()
+        members = {m for ms in client.get("/api/clusters").json().values() for m in ms}
+        assert "SRC" not in members

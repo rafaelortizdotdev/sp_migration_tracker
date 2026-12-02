@@ -16,11 +16,26 @@ from backend.models import SourceObject, MigrationState
 from backend.services.analyzer import SQLAnalyzer
 
 
-def import_from_json(json_path: str):
-    Base.metadata.create_all(bind=engine)
+class ImportFileError(ValueError):
+    """The input file is not a JSON array of object records."""
 
-    with open(json_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+
+def load_records(json_path: str) -> list:
+    try:
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ImportFileError(f"{json_path} is not valid JSON (line {e.lineno}, column {e.colno}: {e.msg})")
+    except UnicodeDecodeError:
+        raise ImportFileError(f"{json_path} is not a UTF-8 text file")
+    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+        raise ImportFileError(f"{json_path} must contain a JSON array of objects")
+    return data
+
+
+def import_from_json(json_path: str):
+    data = load_records(json_path)
+    Base.metadata.create_all(bind=engine)
 
     print(f"Loaded {len(data)} records from {json_path}")
 
@@ -214,4 +229,8 @@ if __name__ == "__main__":
     if not os.path.exists(path):
         print(f"[ERROR] File not found: {path}")
         sys.exit(1)
-    import_from_json(path)
+    try:
+        import_from_json(path)
+    except ImportFileError as e:
+        print(f"[ERROR] {e}")
+        sys.exit(1)
