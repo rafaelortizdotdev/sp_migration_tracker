@@ -138,6 +138,48 @@ class TestProcedureClassification:
         result = SQLAnalyzer.analyze_procedure("LOG_ETL_STATUS", ddl, [], called_by_count=5)
         assert result["category"] == "Utility"
 
+    def test_loader_called_by_many_is_not_utility(self):
+        ddl = """
+        CREATE OR REPLACE PROCEDURE LOAD_FACT_STOCK()
+        RETURNS STRING
+        LANGUAGE SQL
+        AS $$
+        INSERT INTO DW.FACT_STOCK SELECT * FROM STAGING.RAW_STOCK;
+        $$;
+        """
+        result = SQLAnalyzer.analyze_procedure("LOAD_FACT_STOCK", ddl, [], called_by_count=4)
+        assert result["category"] == "Transformation"
+
+    def test_read_only_checker_called_by_many_is_utility(self):
+        ddl = """
+        CREATE OR REPLACE PROCEDURE CHECK_ROW_COUNT()
+        RETURNS NUMBER
+        LANGUAGE SQL
+        AS $$
+        SELECT COUNT(*) FROM DW.FACT_STOCK;
+        $$;
+        """
+        result = SQLAnalyzer.analyze_procedure("CHECK_ROW_COUNT", ddl, [], called_by_count=3)
+        assert result["category"] == "Utility"
+
+    def test_js_loader_called_by_many_is_not_utility(self):
+        ddl = """
+        CREATE OR REPLACE PROCEDURE LOAD_STOCK_JS()
+        RETURNS STRING
+        LANGUAGE JAVASCRIPT
+        AS $$
+        snowflake.execute({sqlText: "INSERT INTO DW.FACT_STOCK SELECT * FROM STAGING.RAW_STOCK"});
+        return 'ok';
+        $$;
+        """
+        result = SQLAnalyzer.analyze_procedure("LOAD_STOCK_JS", ddl, [], called_by_count=2)
+        assert result["category"] == "Transformation"
+
+    def test_classify_procedure_moves_data_flag(self):
+        ddl = "CREATE PROCEDURE P() RETURNS STRING LANGUAGE SQL AS $$ INSERT INTO A SELECT * FROM B; $$;"
+        assert SQLAnalyzer.classify_procedure("P", ddl, 0, 3)[0] == "Utility"
+        assert SQLAnalyzer.classify_procedure("P", ddl, 0, 3, moves_data=True)[0] == "Transformation"
+
     def test_etl_control(self):
         ddl = """
         CREATE OR REPLACE PROCEDURE BATCH_SCHEDULER()

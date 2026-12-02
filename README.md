@@ -66,7 +66,7 @@ JavaScript procedures are resolved statically (`backend/services/js_sql.py`): ev
 |----------|----------|------------------|
 | ETL Control | BATCH_ID/JOB_ID refs + scheduler keywords | Airflow metadata |
 | Scheduler | Root entry point + scheduling keywords | Airflow DAG root |
-| Utility | Called by >= 2 others, calls none | Shared dbt macro |
+| Utility | Called by >= 2 others, calls none, does not move data (never both reads and writes tables) | Shared dbt macro |
 | Orchestrator | Calls procedures, no direct SQL | Airflow DAG |
 | Transformation | Pure SQL, no calls | dbt model |
 | Hybrid | Both calls and SQL | Airflow + dbt |

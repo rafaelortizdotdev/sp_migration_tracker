@@ -364,8 +364,14 @@ class SQLAnalyzer:
         ddl: str,
         call_count: int,
         called_by_count: int,
+        moves_data: bool = False,
     ) -> Tuple[str, str]:
-        """Classify a stored procedure into one of 7 categories."""
+        """Classify a stored procedure into one of 7 categories.
+
+        ``moves_data``: the procedure reads tables and writes tables (a loader).
+        Such a procedure is never a Utility, however many callers it has; a
+        helper only logs, checks or computes (writes without reading, or reads
+        without writing)."""
         body = cls._strip_comments(cls._extract_body_sql(ddl))
         sql_ops = cls._count_sql_ops(body)
 
@@ -375,7 +381,7 @@ class SQLAnalyzer:
         has_scheduler_kw = bool(re.search(r'REFRESH|BATCH|DAILY|SYNC|LOAD_ALL|SCHEDULER', name, re.IGNORECASE))
 
         is_root = call_count > 0 and called_by_count == 0
-        is_utility = called_by_count >= 2 and call_count == 0
+        is_utility = called_by_count >= 2 and call_count == 0 and not moves_data
 
         if has_control and (has_scheduler_kw or is_root):
             return "ETL Control", "Manages job state, batch IDs, or scheduling"
@@ -517,7 +523,9 @@ class SQLAnalyzer:
             parse_method = "ast" if any(s is not None for s in stmts) else "regex"
 
         calls = cls.extract_calls(ddl, all_names)
-        category, reason = cls.classify_procedure(name, ddl, len(calls), called_by_count)
+        category, reason = cls.classify_procedure(
+            name, ddl, len(calls), called_by_count,
+            moves_data=bool(target_tables and dependencies))
         is_legacy, legacy_reason = cls.check_legacy(name, schema_name)
 
         return {
