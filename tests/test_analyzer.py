@@ -1178,3 +1178,85 @@ class TestJsVariableSqlRobustness:
             start = time.time()
             SQLAnalyzer.analyze_procedure("SP_X", _js(body), ["SP_X"])
             assert time.time() - start < 10
+
+
+class TestJsResolution:
+    """Values reached through other variables, arrays, properties and scopes."""
+
+    def test_known_variable_inside_concatenation(self):
+        ddl = _js('var t = "DW.T9";\nvar q = "INSERT INTO " + t + " SELECT * FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], True)  # built at runtime, values known
+
+    def test_array_index_and_string_method(self):
+        ddl = _js("var dims = ['DIM_A', 'DIM_B'];\n"
+                  "for (var i = 0; i < dims.length; i++) {\n"
+                  "  var d = dims[i];\n"
+                  '  var q = "INSERT INTO DW." + d + " SELECT * FROM STG.RAW_" + d.replace(\'DIM_\', \'\');\n'
+                  "  snowflake.createStatement({sqlText: q}).execute();\n}")
+        assert _shape(ddl) == (["STG.RAW_A", "STG.RAW_B"], ["DW.DIM_A", "DW.DIM_B"], [], True)
+
+    def test_for_of_foreach_and_push(self):
+        ddl = _js("var names = ['T1'];\nnames.push('T2');\n"
+                  "for (const n of names) { snowflake.execute({sqlText: `TRUNCATE TABLE DW.${n}`}); }\n"
+                  "['S1', 'S2'].forEach(function (s) {\n"
+                  "  snowflake.execute({sqlText: 'DELETE FROM DW.' + s.toUpperCase()});\n});")
+        assert _shape(ddl) == ([], ["DW.S1", "DW.S2", "DW.T1", "DW.T2"], [], True)
+
+    def test_object_property_values(self):
+        ddl = _js("var checks = [\n"
+                  '  {key: "a", sql: "SELECT COUNT(*) FROM DW.T1"},\n'
+                  '  {key: "b", sql: "SELECT COUNT(*) FROM DW.T2"}\n];\n'
+                  "for (var i = 0; i < checks.length; i++) {\n"
+                  "  var c = checks[i];\n  snowflake.execute({sqlText: c.sql});\n}")
+        assert _shape(ddl) == (["DW.T1", "DW.T2"], [], [], False)
+
+    def test_ternary_gives_both_branches(self):
+        ddl = _js('var q = full ? "TRUNCATE TABLE DW.T9" : "DELETE FROM DW.T9 WHERE d < CURRENT_DATE()";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == ([], ["DW.T9"], [], False)
+
+    def test_parameter_shadows_outer_variable(self):
+        ddl = _js('var q = "TRUNCATE TABLE DW.OUTER";\n'
+                  "function run(q) { snowflake.execute({sqlText: q}); }\nrun(x);")
+        assert _shape(ddl) == ([], [], [], True)
+
+    def test_block_scoped_let(self):
+        ddl = _js('let q = "DELETE FROM DW.T_OUT";\n'
+                  'if (x) {\n  let q = "DELETE FROM DW.T_IN";\n  snowflake.execute({sqlText: q});\n}')
+        assert _shape(ddl) == ([], ["DW.T_IN"], [], False)
+
+    def test_keyword_table_name_is_never_truncated(self):
+        js = _js('snowflake.execute({sqlText: "DELETE FROM DW.INNER"});')
+        sql = _proc("DELETE FROM DW.INNER;")
+        for ddl in (js, sql):
+            r = SQLAnalyzer.analyze_procedure("SP_X", ddl, ["SP_X"])
+            assert all(t and not t.endswith(".") for t in r["target_tables"] + r["dependencies"])
+
+    def test_functions_keep_their_own_variables(self):
+        ddl = _js('function a() { var q = "DELETE FROM DW.A1"; snowflake.execute({sqlText: q}); }\n'
+                  "function b() { var q; snowflake.execute({sqlText: q}); }")
+        assert _shape(ddl) == ([], ["DW.A1"], [], True)  # b's q is never assigned
+
+    def test_inline_concatenation_is_dynamic_and_never_truncated(self):
+        ddl = _js("snowflake.execute({sqlText: \"UPDATE DW.T9 SET a = 1 WHERE k = '\" + key + \"'\"});\n"
+                  'snowflake.execute({sqlText: "INSERT INTO DW.AUDIT_" + sfx + " SELECT * FROM DW.T8"});')
+        reads, writes, calls, dynamic = _shape(ddl)
+        assert (reads, writes, calls, dynamic) == (["DW.T8"], ["DW.T9"], [], True)
+
+    def test_create_table_as_in_js_is_a_write(self):
+        ddl = _js('var q = "CREATE OR REPLACE TABLE DW.T9 AS SELECT * FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_regex_literal_with_quote_does_not_confuse_comments(self):
+        ddl = _js("var bad = /'/.test(x); // it's old: snowflake.execute({sqlText: \"DELETE FROM DW.GONE\"})\n"
+                  'var q = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\nsnowflake.execute({sqlText: q});')
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_large_body_calls_are_found_quickly(self):
+        import time
+        ddl = _js("var x = 1;\n" * 25000 + 'snowflake.execute({sqlText: "CALL DW.SP_CHILD()"});')
+        start = time.time()
+        assert _shape(ddl) == ([], [], ["SP_CHILD"], False)
+        assert time.time() - start < 10

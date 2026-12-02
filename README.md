@@ -56,7 +56,7 @@ Procedures are classified by language:
 | `snowflake_scripting` | DECLARE/RESULTSET/LET/EXECUTE IMMEDIATE markers |
 | `sql` | Default when no other language markers found |
 
-JavaScript procedures use a dedicated tokenizer that extracts SQL from `snowflake.createStatement({sqlText: ...})` patterns. When `sqlText` receives a variable, every string assigned to it (`var`/`let`/`const`, `=`, `+=`, `q = q + ...`, `+` concatenation, any quote style, decoded escapes, quoted `"sqlText"` keys and the `{sqlText}` shorthand) is analyzed; runtime parts (`${...}`, non-literal operands) become a placeholder, tables touching a placeholder are dropped, and only then is the procedure flagged as dynamic SQL.
+JavaScript procedures are resolved statically (`backend/services/js_sql.py`): every value that can reach `sqlText` in `snowflake.createStatement` or `snowflake.execute` is analyzed, whether it is an inline literal, a variable, a concatenation, a ternary, an array element (`[i]`, `for...of`, `.forEach`, `.push`), an object property (`m.sql`) or a simple string method (`.replace`, `.toUpperCase`, ...). Variables follow JavaScript scoping (functions, parameters, `let`/`const` blocks). Values only known at runtime become a placeholder; tables touching it are dropped whole, never truncated. A procedure is flagged as dynamic SQL when a statement contains such a placeholder or is assembled at runtime from non-literal parts. If resolution ever fails, the procedure falls back to inline `sqlText` literals.
 
 ### Object Classification
 
@@ -135,7 +135,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-216 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
+229 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
 
 ## Data Import
 

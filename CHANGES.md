@@ -5,10 +5,14 @@
 - `sqlText: q` now resolves `q` to every string assigned to it (`var`/`let`/`const`, reassignment, `+=`, `+` concatenation; double, single and backtick quotes); `snowflake.createStatement` and `snowflake.execute` alike
 - Runtime parts (`${...}`, non-literal operands, unresolvable expressions) become a placeholder; any table touching it is dropped whole, never truncated; `has_dynamic_sql` is set only when a statement really contains one
 - SQL and `CALL`s inside JS comments are ignored
-- Inline `sqlText: "..."` path unchanged; sample-dataset results unchanged (73/73 identical)
+- (first commit) Inline `sqlText: "..."` path unchanged; sample-dataset results unchanged (73/73 identical); superseded below
 - Hardening: `q = q + ...` is an append; `\xHH`, `\uHHHH`, `\u{...}` escapes and line continuations are decoded; quoted `"sqlText"` keys, the `{sqlText}` shorthand and parenthesized concatenations are resolved; an unterminated string is never trusted
 - Hardening: a resolver failure is logged and the procedure keeps its previous analysis instead of breaking the import; chained assignments (`a = b = ...`) scan linearly (20,000-deep chain: 39 s to 0.3 s); bodies over 2 MB are flagged dynamic without resolution
-- Tests: 216 total
+- Resolution moved to `backend/services/js_sql.py` and extended: known variables inside concatenations, ternaries (both branches), array elements (`[i]`, `for...of`, `.forEach`/`.map` callbacks, `.push`), object properties (`m.sql`), `.replace`/`.replaceAll`/`.toUpperCase`/`.toLowerCase`/`.trim`/`.concat`; function, parameter and `let`/`const` block scoping; regex literals are skipped when stripping comments
+- Inline `sqlText: "..." + x` concatenations are evaluated whole (previously only the first string was read); a statement assembled from non-literal parts counts as dynamic SQL even when its values are known
+- `CREATE TABLE ... AS SELECT` inside JS is a write; a name sqlglot cuts short (`DW.INNER` read as a JOIN keyword) is dropped instead of becoming `DW.`; CALL detection skips the full parse on bodies over 200 KB (3 MB body: 69 s to 1.6 s)
+- Sample dataset: SP_JS_GENERATE_REPORT and SP_JS_MULTI_TABLE_SYNC gain their tables; SP_JS_ERROR_HANDLER, SP_JS_PARTITION_CLEANUP and SP_JS_VALIDATE_SCHEMA are now flagged dynamic; waves 32/29/6/3/3 become 31/30/6/3/3; graph edges 106 to 115; categories unchanged
+- Tests: 229 total
 
 ## Pre-defense deep test, round 3
 
