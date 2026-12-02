@@ -1,12 +1,20 @@
 # Registro de cambios
 
+## Autenticación
+
+- Toda la aplicación exige usuario y contraseña (HTTP Basic): tablero, API, `/docs`, `/openapi.json` y archivos estáticos; solo `/health` es público
+- Credenciales en `TRACKER_USER` (por defecto `admin`) y `TRACKER_PASSWORD`; sin contraseña definida se genera una aleatoria al primer inicio, se guarda en `data/credenciales.txt` y se muestra en la consola (una contraseña definida por variable nunca se imprime)
+- El historial registra el usuario que inició sesión, no el nombre que envía el cliente
+- Docker Compose exige `TRACKER_PASSWORD`; `.gitignore` excluye las credenciales y las copias de la base de datos
+- Pruebas: 303 en total (26 de autenticación)
+
 ## Interfaz en español
 
 - Todo el texto visible está en español: tablero (pestañas, filtros, tabla, visor de código, historial, grafo, confirmaciones y errores), explicaciones del analizador, mensajes de error de la API, descripciones de Swagger, importador y `evaluate_corpus.py`
 - La API conserva sus valores internos en inglés (`Transformation`, `Not Started`, ...); el tablero los muestra traducidos
 - Prueba nueva que impide que vuelva a aparecer texto en inglés en el tablero
 - Explicaciones con concordancia de número ("1 operación", "3 operaciones"); fechas del historial en formato local español; el grupo de objetos sin tabla destino se muestra como "Sin tabla destino"
-- Pruebas: 275 en total
+- Pruebas: 277 en total
 
 ## Ronda final: flujo de datos, regla de Utilitario, objetos en JS
 

@@ -15,9 +15,13 @@ env/
 *.swp
 *.swo
 
-# Database
+# Database (and its backups)
 *.db
+*.db.*
 *.sqlite3
+
+# Login credentials generated on first start
+data/credenciales.txt
 
 # Proprietary data (real Snowflake DDL — not for public repo)
 data/sp_output.json

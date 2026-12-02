@@ -8,9 +8,19 @@ Construida con **FastAPI**, **SQLAlchemy**, **sqlglot** para el análisis de SQL
 
 ```bash
 pip install -r requirements.txt
-python import_data.py                          # loads data/lab_dataset.json
+python import_data.py                          # carga data/lab_dataset.json
 uvicorn backend.main:app --reload              # http://127.0.0.1:8000
 ```
+
+## Acceso
+
+Toda la aplicación (tablero, API, `/docs` y archivos estáticos) exige usuario y contraseña mediante autenticación HTTP Basic; el navegador muestra su propio cuadro de inicio de sesión y el tablero y Swagger reutilizan esas credenciales. Solo `/health` es público.
+
+- Usuario: `TRACKER_USER` (por defecto `admin`)
+- Contraseña: `TRACKER_PASSWORD`. Si no se define, la aplicación genera una contraseña aleatoria al primer inicio, la guarda en `data/credenciales.txt` (excluido de Git) y la muestra en la consola. Para cambiarla, edite ese archivo o defina la variable.
+- Con Docker Compose la variable es obligatoria: `TRACKER_PASSWORD=... docker compose up`
+- El historial de cambios registra el usuario que inició sesión.
+- HTTP Basic envía la contraseña en cada petición: fuera de `127.0.0.1` sirva la aplicación detrás de HTTPS. Para cerrar sesión, cierre el navegador.
 
 ## Arquitectura
 
@@ -19,6 +29,7 @@ import_data.py          -> Lee el JSON, ejecuta el analizador (sqlglot) y carga 
 evaluate_corpus.py      -> Análisis independiente: ejecuta el analizador e imprime un resumen
 backend/
   main.py               -> Aplicación FastAPI y plantillas Jinja2
+  auth.py               -> Autenticación HTTP Basic (usuario y contraseña)
   database.py           -> Motor y sesión de SQLAlchemy
   models.py             -> SourceObject, MigrationState, VirtualNode, DAGGroup, ChangeLog
   services/
@@ -38,7 +49,8 @@ tests/
   test_phase2.py        -> 32 pruebas de división virtual (incl. nodos divididos en todas las vistas)
   test_phase4.py        -> 30 pruebas de olas de migración (incl. flujo de datos), historial y campos de la API
   test_offline.py       -> 5 pruebas de funcionamiento sin conexión (el tablero y /docs no usan la red)
-  test_robustness.py    -> 29 pruebas de arranque, importador, coherencia del tablero e interfaz en español
+  test_auth.py          -> 26 pruebas de autenticación
+  test_robustness.py    -> 31 pruebas de arranque, importador, coherencia del tablero e interfaz en español
 data/
   lab_dataset.json      -> Conjunto de datos ficticio: 31 procedimientos, 11 vistas, 31 tablas (73 objetos)
 ```
@@ -136,7 +148,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-275 pruebas distribuidas en 6 archivos que cubren la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
+303 pruebas distribuidas en 7 archivos que cubren la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
 
 ## Importación de datos
 

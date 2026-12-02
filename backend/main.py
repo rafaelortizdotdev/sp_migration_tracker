@@ -9,6 +9,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from contextlib import asynccontextmanager
 import os
 
+from backend import auth
 from backend.database import engine, Base
 from backend.routes import sps, virtual_nodes
 
@@ -16,6 +17,7 @@ from backend.routes import sps, virtual_nodes
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    auth.announce()
     yield
 
 
@@ -27,6 +29,8 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
 )
+
+app.add_middleware(auth.BasicAuthMiddleware)
 
 base_dir = os.path.dirname(__file__)
 

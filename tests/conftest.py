@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from sqlalchemy import create_engine, event, StaticPool
 from sqlalchemy.orm import sessionmaker
 
+from backend import auth
 from backend.database import Base, get_db
 from backend.main import app
 
@@ -31,3 +32,6 @@ def override_get_db():
 
 
 app.dependency_overrides[get_db] = override_get_db
+
+# Authentication has its own tests (test_auth.py); everywhere else it is off.
+auth.DISABLED = True

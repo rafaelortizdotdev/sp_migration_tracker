@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 from backend.database import get_db
 from backend.services.analyzer import SQLAnalyzer
+from backend.auth import current_user
 from collections import defaultdict, deque
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
 
@@ -278,7 +279,8 @@ async def get_object(name: str, db: Session = Depends(get_db)):
 
 @router.patch("/objects/{name:path}/status", summary="Actualizar el estado de migración",
               description="Estados: Not Started, In Progress, Migrated, Blocked, Deprecated.")
-async def update_status(name: str, update: StatusUpdate, db: Session = Depends(get_db)):
+async def update_status(name: str, update: StatusUpdate, http: Request, db: Session = Depends(get_db)):
+    update.user = current_user(http) or update.user  # the logged-in user, when there is one
     if update.status not in VALID_STATUSES:
         raise HTTPException(status_code=422, detail=f"Estado no válido '{update.status}'. Valores permitidos: {', '.join(sorted(VALID_STATUSES))}")
 

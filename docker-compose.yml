@@ -10,4 +10,6 @@ services:
       - ./backend:/app/backend
     environment:
       - DATABASE_URL=sqlite:///./data/tracker.db
+      - TRACKER_USER=${TRACKER_USER:-admin}
+      - TRACKER_PASSWORD=${TRACKER_PASSWORD:?Defina TRACKER_PASSWORD antes de iniciar (contraseña de acceso)}
     command: sh -c "python import_data.py && uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload"

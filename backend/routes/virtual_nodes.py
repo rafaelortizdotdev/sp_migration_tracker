@@ -1,13 +1,14 @@
 """
 Virtual Node API Routes — split/unsplit for Hybrid procedures.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 import json
 import re
 
+from backend.auth import current_user
 from backend.database import get_db
 from backend.services.analyzer import SQLAnalyzer
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
@@ -39,7 +40,8 @@ class VirtualNodeResponse(BaseModel):
 
 
 @router.post("/nodes/{name:path}/split", response_model=SplitResponse, summary="Dividir un procedimiento híbrido en ORCH + LOGIC")
-async def split_node(name: str, request: SplitRequest, db: Session = Depends(get_db)):
+async def split_node(name: str, request: SplitRequest, http: Request, db: Session = Depends(get_db)):
+    request.user = current_user(http) or request.user
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
         raise HTTPException(status_code=404, detail="Objeto no encontrado")
@@ -103,7 +105,8 @@ async def split_node(name: str, request: SplitRequest, db: Session = Depends(get
 
 
 @router.post("/nodes/{name:path}/unsplit", summary="Revertir la división")
-async def unsplit_node(name: str, request: SplitRequest, db: Session = Depends(get_db)):
+async def unsplit_node(name: str, request: SplitRequest, http: Request, db: Session = Depends(get_db)):
+    request.user = current_user(http) or request.user
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
         raise HTTPException(status_code=404, detail="Objeto no encontrado")
@@ -128,7 +131,7 @@ async def unsplit_node(name: str, request: SplitRequest, db: Session = Depends(g
         user=request.user,
     ))
     db.commit()
-    return {"success": True, "message": f"Unsplit {name}, deleted {len(vns)} virtual nodes"}
+    return {"success": True, "message": f"Se revirtió la división de {name}; se eliminaron {len(vns)} nodos virtuales"}
 
 
 @router.get("/virtual-nodes", response_model=List[VirtualNodeResponse], summary="Listar nodos virtuales")
@@ -171,12 +174,12 @@ async def get_split_preview(name: str, db: Session = Depends(get_db)):
             "name": f"{name}_ORCH",
             "type": "orchestrator",
             "calls": calls,
-            "sample_code": "\n".join(orch_lines[:10]) or "No CALL statements found",
+            "sample_code": "\n".join(orch_lines[:10]) or "-- Sin sentencias CALL",
         },
         "logic_preview": {
             "name": f"{name}_LOGIC",
             "type": "transformation",
             "target_tables": targets,
-            "sample_code": "\n".join(logic_lines[:10]) or "No SQL operations found",
+            "sample_code": "\n".join(logic_lines[:10]) or "-- Sin operaciones SQL de escritura",
         },
     }
