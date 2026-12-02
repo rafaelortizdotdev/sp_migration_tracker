@@ -372,3 +372,53 @@ class TestNameWithSlash:
         assert orch.status_code == 200 and orch.json()["name"] == "OPS/REFRESH_ORCH"
         assert client.post(f"/api/nodes/{n}/unsplit", json={"user": "test"}).status_code == 200
         assert client.get("/api/objects/NO_SUCH/history").status_code == 404
+
+    def test_name_ending_in_history_is_not_confused_with_history(self):
+        from urllib.parse import quote
+        db = TestSession()
+        for n in ("REPORT", "REPORT/history"):
+            o = SourceObject(name=n, object_type="procedure", schema_name="DW", ddl="SELECT 1",
+                             category="Transformation", reason="x", loc=1, calls="[]", called_by=0,
+                             target_tables="[]", dependencies="[]", source_hash=n)
+            db.add(o)
+            db.flush()
+            db.add(MigrationState(source_object_id=o.id, status="Not Started"))
+        db.commit()
+        db.close()
+        enc = quote("REPORT/history", safe="")
+        assert client.patch(f"/api/objects/{enc}/status", json={"status": "Migrated"}).status_code == 200
+        detail = client.get(f"/api/objects/{enc}").json()
+        assert detail["name"] == "REPORT/history" and detail["migration_status"] == "Migrated"
+        own = client.get(f"/api/objects/{enc}/history").json()
+        assert len(own) == 1 and "Migrated" in own[0]["new_state"]
+        assert client.get("/api/objects/REPORT/history").json() == []  # REPORT itself never changed
+
+
+class TestSplitCallLines:
+
+    def test_call_mentioned_in_a_message_stays_in_logic(self):
+        db = TestSession()
+        obj = SourceObject(
+            name="LOAD_WITH_LOG", object_type="procedure", schema_name="DW",
+            ddl=("INSERT INTO DW.T_X SELECT * FROM STAGING.T_Y;\n"
+                 "INSERT INTO DW.LOG VALUES ('step 2: CALL skipped');\n"
+                 "CALL UPDATE_AGGREGATES();\n"
+                 "EXECUTE IMMEDIATE 'CALL UPDATE_AGGREGATES()';\n"
+                 "-- CALL OLD_PROC(); retired"),
+            category="Hybrid", reason="Mix", loc=5, calls='["UPDATE_AGGREGATES"]', called_by=0,
+            target_tables='["DW.T_X", "DW.LOG"]', dependencies='["STAGING.T_Y"]', source_hash="ddd")
+        db.add(obj)
+        db.flush()
+        db.add(MigrationState(source_object_id=obj.id, status="Not Started"))
+        db.commit()
+        db.close()
+
+        preview = client.get("/api/nodes/LOAD_WITH_LOG/split-preview").json()
+        assert "step 2" not in preview["orch_preview"]["sample_code"]
+        assert client.post("/api/nodes/LOAD_WITH_LOG/split", json={"user": "test"}).status_code == 200
+        orch = client.get("/api/objects/LOAD_WITH_LOG_ORCH").json()["ddl"]
+        logic = client.get("/api/objects/LOAD_WITH_LOG_LOGIC").json()["ddl"]
+        assert "CALL UPDATE_AGGREGATES();" in orch
+        assert "EXECUTE IMMEDIATE 'CALL UPDATE_AGGREGATES()'" in orch
+        assert "step 2: CALL skipped" in logic and "step 2" not in orch
+        assert "OLD_PROC" not in orch

@@ -232,6 +232,7 @@
             cursor: pointer;
         }
         .status-select:disabled { opacity: 0.5; cursor: not-allowed; }
+        .status-note { font-size: 11px; color: var(--text-muted); margin-top: 3px; max-width: 180px; overflow-wrap: anywhere; }
 
         /* Code viewer btn */
         .btn-view {
@@ -800,6 +801,7 @@ function renderInventory() {
                         `<option value="${s}" ${o.migration_status===s?'selected':''}>${s}</option>`
                     ).join('')}
                 </select>
+                ${o.is_virtual ? `<div class="status-note">Split from ${esc(o.parent_name||'')}: unsplit to change</div>` : ''}
             </td>
             <td><button class="btn-view" data-view="${esc(o.name)}">View</button></td>
         </tr>`;

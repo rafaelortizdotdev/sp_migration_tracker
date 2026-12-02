@@ -249,6 +249,21 @@ class SQLAnalyzer:
     # -------------------------------------------------------------------
 
     _MAX_CALL_PARSE = 200_000  # characters; beyond this, CALLs come from the regex pass only
+    _CALL_WORD = re.compile(r"\bCALL\b", re.IGNORECASE)  # not CALLER (EXECUTE AS CALLER)
+
+    @classmethod
+    def _mask_non_call_strings(cls, sql: str) -> str:
+        """Blank SQL string literals unless the string is itself a CALL statement."""
+        return cls._SQL_STRING.sub(
+            lambda s: s.group(0) if re.match(r"'\s*CALL\b", s.group(0), re.IGNORECASE)
+            else "'" + " " * (len(s.group(0)) - 2) + "'", sql)
+
+    @classmethod
+    def is_call_line(cls, line: str) -> bool:
+        """Whether one source line performs a CALL: in code, or in a string that is a
+        CALL statement (EXECUTE IMMEDIATE 'CALL ...'); not in a message or comment."""
+        code = cls._strip_comments(line)
+        return bool(cls._CALL_WORD.search(cls._mask_non_call_strings(code)))
 
     @classmethod
     def extract_calls(cls, ddl: str, known_names: List[str]) -> List[str]:
@@ -264,9 +279,7 @@ class SQLAnalyzer:
             # A CALL inside a SQL string counts only when the string is itself a
             # CALL statement (EXECUTE IMMEDIATE 'CALL ...'); one mentioned in the
             # middle of a message ('step 3: CALL X failed') is text.
-            body = cls._SQL_STRING.sub(
-                lambda s: s.group(0) if re.match(r"'\s*CALL\b", s.group(0), re.IGNORECASE)
-                else "'" + " " * (len(s.group(0)) - 2) + "'", body)
+            body = cls._mask_non_call_strings(body)
         parsed = cls._safe_parse(body) if len(body) <= cls._MAX_CALL_PARSE else []
         for stmt in parsed:
             if stmt is None:

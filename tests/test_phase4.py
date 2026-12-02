@@ -329,3 +329,12 @@ class TestLanguageLegacyInAPI:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_same_status_again_adds_no_history_entry():
+    client.patch("/api/objects/SP_LOAD_SALES/status", json={"status": "In Progress"})
+    again = client.patch("/api/objects/SP_LOAD_SALES/status", json={"status": "In Progress", "notes": "still going"})
+    assert again.status_code == 200 and again.json()["changed"] is False
+    history = client.get("/api/objects/SP_LOAD_SALES/history").json()
+    assert [h["new_state"] for h in history].count("In Progress") == 1
+    assert not [h for h in history if h["old_state"] == h["new_state"]]

@@ -135,7 +135,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-241 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
+245 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
 
 ## Data Import
 

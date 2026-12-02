@@ -178,3 +178,9 @@ def test_graph_tooltip_stays_on_screen_and_dismisses():
     html = _dashboard()
     assert "document.documentElement.clientWidth - w - 8" in html
     assert "closest('#graph-container svg')) graphTap.hide()" in html
+
+
+def test_virtual_rows_explain_disabled_status_without_hover():
+    """Touch screens have no hover, so the reason is shown as text, not only as a title."""
+    html = _dashboard()
+    assert 'class="status-note">Split from ${esc(o.parent_name||\'\')}: unsplit to change' in html

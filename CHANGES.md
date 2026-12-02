@@ -1,5 +1,15 @@
 # Changelog
 
+## Round 5: cross-browser, API docs, adversarial pass
+
+- Status: saving the status an object already has no longer writes a "Migrated → Migrated" history entry (the response says `"changed": false`)
+- API: an object whose name ends in `/history` (e.g. `REPORT/history`) opens itself instead of returning `REPORT`'s history; the raw path tells `%2F` from a real `/`
+- Split: a line that only mentions `CALL` inside a message or comment stays in the LOGIC node (one rule, `SQLAnalyzer.is_call_line`, for the split, the preview and call detection)
+- Inventory: virtual rows show why their status is locked ("Split from X: unsplit to change") as text, not only on hover
+- Verified, not in the suite: full walkthrough, touch graph and hostile names in Chrome, Firefox and WebKit (Safari's engine), no errors and identical results; Swagger "Try it out" (GET, PATCH with a body, a name with `/`) works offline in all three; 9,000 generated JS procedures: no crash, fallback, invented, truncated or commented-out table
+- Sample dataset: no analysis changes (73/73)
+- Tests: 245 total
+
 ## Helpers, names with '/', touch graph
 
 - JS: a helper function's parameters take the arguments of every call (`function run(sql)`, `const exec = (q) => ...`, `obj.go = function (q)`), so SQL routed through a helper is analyzed; expression-bodied arrows are scopes too; a helper that is never called stays dynamic

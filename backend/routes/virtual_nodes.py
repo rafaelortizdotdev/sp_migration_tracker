@@ -9,6 +9,7 @@ import json
 import re
 
 from backend.database import get_db
+from backend.services.analyzer import SQLAnalyzer
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
 
 
@@ -159,7 +160,7 @@ async def get_split_preview(name: str, db: Session = Depends(get_db)):
     targets = json.loads(obj.target_tables) if obj.target_tables else []
     ddl = obj.ddl or ""
 
-    orch_lines = [l for l in ddl.split("\n") if re.search(r"\bCALL\b", l, re.IGNORECASE)]
+    orch_lines = [l for l in ddl.split("\n") if SQLAnalyzer.is_call_line(l)]
     logic_lines = [l for l in ddl.split("\n") if any(op in l.upper() for op in ["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE"])]
 
     return {

@@ -1,7 +1,7 @@
 """
 Source Object API Routes — procedures, views, and tables.
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 
 from backend.database import get_db
+from backend.services.analyzer import SQLAnalyzer
 from collections import defaultdict, deque
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
 
@@ -120,7 +121,7 @@ def _split_redirects(vns: list) -> dict:
     return {parent.name.upper(): vn.name for vn, parent in vns if vn.node_type == "orchestrator"}
 
 
-_CALL_LINE = re.compile(r"\bCALL\b", re.IGNORECASE)  # not CALLER (EXECUTE AS CALLER)
+_is_call_line = SQLAnalyzer.is_call_line  # code CALLs only: not CALLER, not text in messages
 
 
 def _clean(ref: str) -> str:
@@ -136,10 +137,10 @@ def _virtual_detail(db: Session, name: str) -> Optional[dict]:
     vn, parent = row
     lines = (parent.ddl or "").split("\n")
     if vn.node_type == "orchestrator":
-        body = [l for l in lines if _CALL_LINE.search(l)]
+        body = [l for l in lines if _is_call_line(l)]
         deps: list = []
     else:
-        body = [l for l in lines if not _CALL_LINE.search(l)]
+        body = [l for l in lines if not _is_call_line(l)]
         deps = _json_load(parent.dependencies)
     header = f"-- Virtual {vn.node_type} node split from {parent.name}\n"
     return {
@@ -224,8 +225,15 @@ async def list_objects(
 # Registered before GET /objects/{name} so the path converter there cannot
 # swallow '/history'. Names may contain '/' (sent URL-encoded as %2F).
 @router.get("/objects/{name:path}/history")
-async def get_object_history(name: str, db: Session = Depends(get_db)):
+async def get_object_history(name: str, request: Request, db: Session = Depends(get_db)):
     """Return ChangeLog entries for a named object (a virtual node shows its parent's)."""
+    # Routing sees the decoded path, so GET /objects/REPORT%2Fhistory (the object
+    # named "REPORT/history") lands here too. The raw path keeps the %2F: only a
+    # literal "/history" suffix means history.
+    raw = request.scope.get("raw_path") or b""
+    if raw and not raw.split(b"?")[0].rstrip(b"/").endswith(b"/history"):
+        full = f"{name}/history"
+        return ObjectDetailResponse.model_validate(await get_object(full, db))
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
         vn = db.query(VirtualNode).filter(VirtualNode.name == name).first()
@@ -293,16 +301,18 @@ async def update_status(name: str, update: StatusUpdate, db: Session = Depends(g
         )
         db.add(state)
 
-    db.add(ChangeLog(
-        entity_type="source_object",
-        entity_id=obj.id,
-        action="status_change",
-        old_state=old_status,
-        new_state=update.status,
-        user=update.user,
-    ))
+    changed = old_status != update.status
+    if changed:  # re-saving the same status is not a change worth an audit entry
+        db.add(ChangeLog(
+            entity_type="source_object",
+            entity_id=obj.id,
+            action="status_change",
+            old_state=old_status,
+            new_state=update.status,
+            user=update.user,
+        ))
     db.commit()
-    return {"success": True, "status": update.status}
+    return {"success": True, "status": update.status, "changed": changed}
 
 
 @router.get("/stats", response_model=StatsResponse)
