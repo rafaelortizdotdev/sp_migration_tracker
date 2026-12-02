@@ -141,7 +141,7 @@ class TestSplitUnsplit:
         client.post("/api/nodes/REFRESH_INVENTORY/split", json={"user": "test"})
         r2 = client.post("/api/nodes/REFRESH_INVENTORY/split", json={"user": "test"})
         assert r2.status_code == 400
-        assert "Already split" in r2.json()["detail"]
+        assert "ya está dividido" in r2.json()["detail"]
 
     def test_unsplit_non_split_rejected(self):
         r = client.post(
@@ -244,7 +244,7 @@ class TestVirtualNodesAcrossViews:
         _split()
         r = client.patch("/api/objects/REFRESH_INVENTORY_LOGIC/status", json={"status": "Migrated"})
         assert r.status_code == 400
-        assert "unsplit" in r.json()["detail"]
+        assert "revierta la división" in r.json()["detail"]
 
     def test_virtual_node_history_is_parents(self):
         _split()

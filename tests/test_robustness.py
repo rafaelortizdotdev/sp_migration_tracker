@@ -69,14 +69,14 @@ def test_graph_rebuilds_after_reload():
 
 def test_empty_inventory_explains_how_to_load():
     html = _dashboard()
-    assert "No objects loaded. Run <code>python import_data.py</code>" in html
-    assert "No objects match the current filters." in html
+    assert "No hay objetos cargados. Ejecute <code>python import_data.py</code>" in html
+    assert "Ningún objeto coincide con los filtros." in html
 
 
 @pytest.mark.parametrize("content, message", [
-    ("{broken", "not valid JSON"),
-    ('{"name": "X"}', "JSON array of objects"),
-    ('["just", "strings"]', "JSON array of objects"),
+    ("{broken", "no es un JSON válido"),
+    ('{"name": "X"}', "arreglo JSON de objetos"),
+    ('["just", "strings"]', "arreglo JSON de objetos"),
 ])
 def test_importer_rejects_bad_files_cleanly(tmp_path, content, message):
     f = tmp_path / "bad.json"
@@ -97,7 +97,7 @@ def test_importer_cli_prints_one_line_error(tmp_path):
     r = subprocess.run([sys.executable, os.path.join(REPO_ROOT, "import_data.py"), str(f)],
                        capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert r.returncode == 1
-    assert "[ERROR]" in r.stdout and "not valid JSON" in r.stdout
+    assert "[ERROR]" in r.stdout and "no es un JSON válido" in r.stdout
     assert "Traceback" not in r.stdout + r.stderr
 
 
@@ -159,7 +159,7 @@ def test_graph_stops_previous_simulation():
 def test_graph_touch_preview_then_open():
     """Touch has no hover: the first tap previews a node, a second tap opens it."""
     html = _dashboard()
-    assert "Tap again to open" in html
+    assert "Toque de nuevo para abrir" in html
     assert "if (touch && graphTap.id !== d.id)" in html
     assert "svg.on('pointerdown.kind'" in html
     # double-tap zoom would move the nodes between the two taps
@@ -183,4 +183,73 @@ def test_graph_tooltip_stays_on_screen_and_dismisses():
 def test_virtual_rows_explain_disabled_status_without_hover():
     """Touch screens have no hover, so the reason is shown as text, not only as a title."""
     html = _dashboard()
-    assert 'class="status-note">Split from ${esc(o.parent_name||\'\')}: unsplit to change' in html
+    assert 'class="status-note">Dividido de ${esc(o.parent_name||\'\')}: revierta la división para cambiarlo' in html
+
+
+# ---- Spanish interface --------------------------------------------------------
+
+ENGLISH_UI = [
+    'lang="en"', ">Full Inventory<", ">Migration Order<", ">DAG Pipelines<", ">Call Graph<",
+    "Search by name", "All Types", "All Categories", "All Statuses", ">Not Started</option>",
+    ">Name</th>", ">Category</th>", ">Status</th>", "Change History", "No changes recorded",
+    "No objects", "Failed to", "Show Dependencies", "Show Clusters", "Tap again", "Split into",
+    "Unsplit (", "Virtual node from", "Circular dependencies", "Wave ${", "Orchestration Chains",
+    ">View</button>", "Dynamic SQL", "Refs Legacy", "References Legacy", "calls →", "Cluster node",
+    "API error", "toLocaleString()",
+]
+
+
+def test_dashboard_has_no_english_interface_text():
+    html = _dashboard()
+    assert 'lang="es"' in html
+    left = [s for s in ENGLISH_UI if s in html]
+    assert left == []
+
+
+def test_dashboard_translates_every_api_value_it_shows():
+    html = _dashboard()
+    for status in ["Not Started", "In Progress", "Migrated", "Blocked", "Deprecated"]:
+        assert f"'{status}': '" in html
+    for category in SQLAnalyzer.CATEGORIES + SQLAnalyzer.VIEW_CATEGORIES + ["Table", "Logic"]:
+        assert f"'{category}': '" in html, category
+    assert "toLocaleString('es')" in html
+
+
+def test_api_docs_are_in_spanish():
+    spec = TestClient(app).get("/openapi.json").json()
+    assert spec["info"]["title"] == "Seguimiento de Migración"
+    for path, ops in spec["paths"].items():
+        for method, op in ops.items():
+            assert op.get("summary") and not op["summary"].startswith(("Get ", "List ", "Update ", "Split ")), (method, path)
+
+
+def test_explanations_agree_in_number():
+    one = SQLAnalyzer.classify_procedure(
+        "P", "CREATE PROCEDURE P() RETURNS STRING LANGUAGE SQL AS $$ INSERT INTO A SELECT 1; $$;", 0, 0)
+    assert one == ("Transformation", "Solo SQL (1 operación, candidato a dbt)")
+    assert SQLAnalyzer.classify_procedure("P", "CREATE PROCEDURE P() AS $$ SELECT 1; $$;", 0, 3)[1] == \
+        "Auxiliar (lo llaman 3 procedimientos)"
+
+
+def test_api_errors_are_in_spanish():
+    from backend.database import Base
+    from tests.conftest import engine
+    Base.metadata.create_all(bind=engine)
+    c = TestClient(app)
+    assert c.get("/api/objects/NO_EXISTE").json()["detail"] == "Objeto no encontrado"
+    r = c.patch("/api/objects/NO_EXISTE/status", json={"status": "Nope"})
+    assert "Estado no válido" in r.json()["detail"]
+
+
+def test_graph_controls_wrap_on_phones():
+    """Spanish labels are longer: the control bar must wrap instead of widening the page."""
+    html = _dashboard()
+    block = html[html.index(".graph-controls {"):]
+    assert "flex-wrap: wrap" in block[:block.index("}")]
+
+
+def test_history_shows_sentences_not_json():
+    html = _dashboard()
+    assert "esc(historyText(h))" in html
+    assert "return nodes.length ? `en ${nodes.join(' y ')}` : '';" in html
+    assert "'se restauró el objeto original'" in html

@@ -38,15 +38,15 @@ class VirtualNodeResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.post("/nodes/{name:path}/split", response_model=SplitResponse)
+@router.post("/nodes/{name:path}/split", response_model=SplitResponse, summary="Dividir un procedimiento híbrido en ORCH + LOGIC")
 async def split_node(name: str, request: SplitRequest, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
-        raise HTTPException(status_code=404, detail="Object not found")
+        raise HTTPException(status_code=404, detail="Objeto no encontrado")
 
     existing = db.query(VirtualNode).filter(VirtualNode.parent_object_id == obj.id).first()
     if existing:
-        raise HTTPException(status_code=400, detail="Already split")
+        raise HTTPException(status_code=400, detail="El objeto ya está dividido")
 
     state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
     if not state:
@@ -58,7 +58,7 @@ async def split_node(name: str, request: SplitRequest, db: Session = Depends(get
     warnings = []
 
     if obj.category != "Hybrid":
-        raise HTTPException(status_code=400, detail=f"Only Hybrid procedures can be split. This object is '{obj.category}'.")
+        raise HTTPException(status_code=400, detail=f"Solo se pueden dividir procedimientos híbridos (Hybrid). Este objeto es '{obj.category}'.")
 
     orch = VirtualNode(
         name=f"{name}_ORCH",
@@ -102,15 +102,15 @@ async def split_node(name: str, request: SplitRequest, db: Session = Depends(get
     }
 
 
-@router.post("/nodes/{name:path}/unsplit")
+@router.post("/nodes/{name:path}/unsplit", summary="Revertir la división")
 async def unsplit_node(name: str, request: SplitRequest, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
-        raise HTTPException(status_code=404, detail="Object not found")
+        raise HTTPException(status_code=404, detail="Objeto no encontrado")
 
     vns = db.query(VirtualNode).filter(VirtualNode.parent_object_id == obj.id).all()
     if not vns:
-        raise HTTPException(status_code=400, detail="Object is not split")
+        raise HTTPException(status_code=400, detail="El objeto no está dividido")
 
     state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
     vn_names = [vn.name for vn in vns]
@@ -131,7 +131,7 @@ async def unsplit_node(name: str, request: SplitRequest, db: Session = Depends(g
     return {"success": True, "message": f"Unsplit {name}, deleted {len(vns)} virtual nodes"}
 
 
-@router.get("/virtual-nodes", response_model=List[VirtualNodeResponse])
+@router.get("/virtual-nodes", response_model=List[VirtualNodeResponse], summary="Listar nodos virtuales")
 async def list_virtual_nodes(db: Session = Depends(get_db)):
     nodes = db.query(VirtualNode, SourceObject).join(
         SourceObject, VirtualNode.parent_object_id == SourceObject.id
@@ -150,11 +150,11 @@ async def list_virtual_nodes(db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/nodes/{name:path}/split-preview")
+@router.get("/nodes/{name:path}/split-preview", summary="Vista previa de la división")
 async def get_split_preview(name: str, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
-        raise HTTPException(status_code=404, detail="Object not found")
+        raise HTTPException(status_code=404, detail="Objeto no encontrado")
 
     calls = json.loads(obj.calls) if obj.calls else []
     targets = json.loads(obj.target_tables) if obj.target_tables else []

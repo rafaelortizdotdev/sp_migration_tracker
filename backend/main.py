@@ -20,8 +20,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Migration Tracker",
-    description="Plan and track Snowflake object migration to Airflow/dbt",
+    title="Seguimiento de Migración",
+    description="Planificación y seguimiento de la migración de objetos de Snowflake hacia Apache Airflow y dbt",
     version="0.2.0",
     lifespan=lifespan,
     docs_url=None,
@@ -36,11 +36,11 @@ if os.path.exists(static_path):
 
 templates = Jinja2Templates(directory=os.path.join(base_dir, "frontend", "templates"))
 
-app.include_router(sps.router, prefix="/api", tags=["Objects"])
-app.include_router(virtual_nodes.router, prefix="/api", tags=["Virtual Nodes"])
+app.include_router(sps.router, prefix="/api", tags=["Objetos"])
+app.include_router(virtual_nodes.router, prefix="/api", tags=["Nodos virtuales"])
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def dashboard(request: Request):
     return templates.TemplateResponse(request, "dashboard.html")
 
@@ -56,6 +56,6 @@ async def swagger_ui():
     )
 
 
-@app.get("/health")
+@app.get("/health", summary="Estado del servicio")
 async def health_check():
     return {"status": "healthy"}

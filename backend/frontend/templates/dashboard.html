@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Migration Tracker</title>
+    <title>Seguimiento de Migración</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%233b82f6'/%3E%3C/svg%3E">
     <script src="/static/vendor/d3.v7.min.js"></script>
     <script src="/static/vendor/highlight.min.js"></script>
@@ -324,7 +324,8 @@
 
         .graph-controls {
             display: flex;
-            gap: 12px;
+            flex-wrap: wrap;
+            gap: 8px 12px;
             margin-bottom: 12px;
             align-items: center;
         }
@@ -512,7 +513,7 @@
 <body>
 
 <div class="header">
-    <h1>Migration Tracker</h1>
+    <h1>Seguimiento de Migración</h1>
     <div class="header-stats" id="headerStats"></div>
 </div>
 
@@ -522,30 +523,30 @@
 </div>
 
 <div class="tabs">
-    <div class="tab active" data-tab="inventory">Full Inventory</div>
-    <div class="tab" data-tab="waves">Migration Order</div>
-    <div class="tab" data-tab="pipelines">DAG Pipelines</div>
-    <div class="tab" data-tab="graph">Call Graph</div>
+    <div class="tab active" data-tab="inventory">Inventario</div>
+    <div class="tab" data-tab="waves">Orden de migración</div>
+    <div class="tab" data-tab="pipelines">Flujos (DAG)</div>
+    <div class="tab" data-tab="graph">Grafo de dependencias</div>
 </div>
 
 <!-- Inventory Tab -->
 <div class="tab-content active" id="tab-inventory">
     <div class="filters">
-        <input type="text" id="searchInput" placeholder="Search by name...">
+        <input type="text" id="searchInput" placeholder="Buscar por nombre...">
         <select id="filterType">
-            <option value="">All Types</option>
-            <option value="procedure">Procedures</option>
-            <option value="view">Views</option>
-            <option value="table">Tables</option>
+            <option value="">Todos los tipos</option>
+            <option value="procedure">Procedimientos</option>
+            <option value="view">Vistas</option>
+            <option value="table">Tablas</option>
         </select>
         <select id="filterCategory"></select>
         <select id="filterStatus">
-            <option value="">All Statuses</option>
-            <option value="Not Started">Not Started</option>
-            <option value="In Progress">In Progress</option>
-            <option value="Migrated">Migrated</option>
-            <option value="Blocked">Blocked</option>
-            <option value="Deprecated">Deprecated</option>
+            <option value="">Todos los estados</option>
+            <option value="Not Started">Sin iniciar</option>
+            <option value="In Progress">En progreso</option>
+            <option value="Migrated">Migrado</option>
+            <option value="Blocked">Bloqueado</option>
+            <option value="Deprecated">Obsoleto</option>
         </select>
         <span class="filter-count" id="filterCount"></span>
     </div>
@@ -553,14 +554,14 @@
     <table class="inv-table">
         <thead>
             <tr>
-                <th data-sort="name">Name</th>
-                <th data-sort="object_type">Type</th>
-                <th data-sort="category">Category</th>
-                <th data-sort="language">Lang</th>
-                <th>Flags</th>
-                <th>Targets</th>
-                <th data-sort="loc">LOC</th>
-                <th>Status</th>
+                <th data-sort="name">Nombre</th>
+                <th data-sort="object_type">Tipo</th>
+                <th data-sort="category">Categoría</th>
+                <th data-sort="language">Lenguaje</th>
+                <th>Marcas</th>
+                <th>Escribe en</th>
+                <th data-sort="loc">Líneas</th>
+                <th>Estado</th>
                 <th></th>
             </tr>
         </thead>
@@ -571,34 +572,34 @@
 
 <!-- Migration Order Tab -->
 <div class="tab-content" id="tab-waves">
-    <div class="section-title">Migration Waves (Topological Order)</div>
+    <div class="section-title">Olas de migración (orden topológico)</div>
     <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">
-        Objects with no dependencies migrate first (Wave 0). Each subsequent wave
-        depends only on objects in earlier waves: what it calls, what it reads, and
-        the procedures that write the tables it reads, so every object can be checked
-        against already-migrated data. Objects within the same wave can migrate in parallel.
+        Los objetos sin dependencias se migran primero (Ola 0). Cada ola siguiente
+        depende solo de objetos de olas anteriores: lo que llama, lo que lee y los
+        procedimientos que escriben las tablas que lee, de modo que cada objeto puede
+        verificarse con datos ya migrados. Los objetos de una misma ola pueden migrarse en paralelo.
     </p>
     <div id="wavesContainer"></div>
 </div>
 
 <!-- Pipelines Tab -->
 <div class="tab-content" id="tab-pipelines">
-    <div class="section-title">Orchestration Chains</div>
+    <div class="section-title">Cadenas de orquestación</div>
     <div id="orchChains"></div>
-    <div class="section-title" style="margin-top:24px;">Table Clusters (Orphans)</div>
+    <div class="section-title" style="margin-top:24px;">Grupos por tabla (sin orquestador)</div>
     <div id="tableClusters"></div>
 </div>
 
 <!-- Graph Tab -->
 <div class="tab-content" id="tab-graph">
     <div class="graph-controls">
-        <label><input type="checkbox" id="showClusters" checked> Show Clusters</label>
-        <label><input type="checkbox" id="showDeps"> Show Dependencies</label>
-        <label><input type="checkbox" id="showLabels" checked> Labels</label>
+        <label><input type="checkbox" id="showClusters" checked> Mostrar grupos</label>
+        <label><input type="checkbox" id="showDeps"> Mostrar dependencias</label>
+        <label><input type="checkbox" id="showLabels" checked> Etiquetas</label>
         <span style="margin-left:auto;font-size:12px;color:var(--text-muted);display:flex;gap:16px;align-items:center">
-            <span><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#475569" stroke-width="1.5"/></svg> calls</span>
-            <span><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#f59e0b" stroke-width="1.5"/></svg> writes</span>
-            <span><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="3,3"/></svg> reads</span>
+            <span><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#475569" stroke-width="1.5"/></svg> llama</span>
+            <span><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#f59e0b" stroke-width="1.5"/></svg> escribe</span>
+            <span><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="3,3"/></svg> lee</span>
         </span>
     </div>
     <div id="graph-container"></div>
@@ -609,7 +610,7 @@
     <div class="modal">
         <div class="modal-header">
             <h3 id="modalTitle">-</h3>
-            <button class="modal-close" id="modalClose">&times;</button>
+            <button class="modal-close" id="modalClose" aria-label="Cerrar">&times;</button>
         </div>
         <div class="modal-meta" id="modalMeta"></div>
         <div class="modal-actions" id="modalActions" style="display:none"></div>
@@ -617,7 +618,7 @@
             <pre><code class="language-sql" id="modalCode"></code></pre>
         </div>
         <div class="history-panel" id="historyPanel">
-            <h4>Change History</h4>
+            <h4>Historial de cambios</h4>
             <div id="historyEntries"></div>
         </div>
     </div>
@@ -655,6 +656,38 @@ const CAT_COLORS = {
     'Materialized': '#f472b6',
 };
 
+// Spanish labels; the API keeps its English values
+const STATUSES = ['Not Started', 'In Progress', 'Migrated', 'Blocked', 'Deprecated'];
+const STATUS_ES = {
+    'Not Started': 'Sin iniciar', 'In Progress': 'En progreso', 'Migrated': 'Migrado',
+    'Blocked': 'Bloqueado', 'Deprecated': 'Obsoleto',
+};
+const CAT_ES = {
+    'Scheduler': 'Planificador', 'Orchestrator': 'Orquestador', 'Transformation': 'Transformación',
+    'Hybrid': 'Híbrido', 'Utility': 'Utilitario', 'ETL Control': 'Control ETL', 'Unknown': 'Desconocido',
+    'Logic': 'Lógica', 'Table': 'Tabla', 'Simple View': 'Vista simple', 'Aggregation View': 'Vista de agregación',
+    'Join View': 'Vista de combinación', 'Nested View': 'Vista anidada', 'Materialized': 'Materializada',
+};
+const TYPE_ES = {procedure: 'procedimiento', view: 'vista', table: 'tabla'};
+const TYPE_ES_PLURAL = {procedure: 'procedimientos', view: 'vistas', table: 'tablas'};
+const ACTION_ES = {status_change: 'cambio de estado', split: 'división', unsplit: 'reversión de división'};
+const PARSE_ES = {ast: 'árbol sintáctico (AST)', regex: 'expresiones regulares', js_tokenizer: 'análisis de JavaScript'};
+const statusLabel = s => STATUS_ES[s] || s;
+const catLabel = c => CAT_ES[c] || c;
+const typeLabel = t => TYPE_ES[t] || t;
+const USER_ES = {dashboard: 'tablero'};
+// One readable line per history entry (split/unsplit states are stored as JSON)
+function historyText(h) {
+    const parse = s => { try { return JSON.parse(s); } catch (e) { return null; } };
+    if (h.action === 'split') {
+        const nodes = (parse(h.new_state) || {}).virtual_nodes || [];
+        return nodes.length ? `en ${nodes.join(' y ')}` : '';
+    }
+    if (h.action === 'unsplit') return 'se restauró el objeto original';
+    return (h.old_state ? statusLabel(h.old_state) + ' → ' : '') + statusLabel(h.new_state || '');
+}
+const clusterLabel = t => t === 'STANDALONE' ? 'sin tabla destino' : t;
+
 let allObjects = [];
 let sortCol = 'name';
 let sortDir = 1;
@@ -662,7 +695,7 @@ let sortDir = 1;
 // ---- Data fetching ----
 async function fetchJSON(url) {
     const r = await fetch(url);
-    if (!r.ok) throw new Error(`API error: ${r.status} ${r.statusText}`);
+    if (!r.ok) throw new Error(`error de la API: ${r.status} ${r.statusText}`);
     return r.json();
 }
 
@@ -683,7 +716,7 @@ async function init() {
     } catch (err) {
         document.getElementById('inventoryBody').innerHTML =
             `<tr><td colspan="9" style="color:var(--red);padding:24px;text-align:center">
-            Failed to load data: ${err.message}</td></tr>`;
+            No se pudieron cargar los datos: ${err.message}</td></tr>`;
         return;
     }
     allObjects = objects;
@@ -710,8 +743,8 @@ function renderHeader(stats) {
     const el = document.getElementById('headerStats');
     const types = stats.by_type || {};
     el.innerHTML = Object.entries(types).map(([t, n]) =>
-        `<span><strong>${n}</strong> ${t}s</span>`
-    ).join('') + `<span><strong>${stats.total}</strong> total</span>`;
+        `<span><strong>${n}</strong> ${TYPE_ES_PLURAL[t] || t}</span>`
+    ).join('') + `<span><strong>${stats.total}</strong> en total</span>`;
 }
 
 function renderProgress(stats) {
@@ -724,7 +757,7 @@ function renderProgress(stats) {
     for (const [st, count] of Object.entries(statuses)) {
         const pct = (count / total * 100).toFixed(1);
         bar.innerHTML += `<div class="seg" style="width:${pct}%;background:${STATUS_COLORS[st]||'#475569'}"></div>`;
-        legend.innerHTML += `<span><span class="dot" style="background:${STATUS_COLORS[st]||'#475569'}"></span>${st}: ${count}</span>`;
+        legend.innerHTML += `<span><span class="dot" style="background:${STATUS_COLORS[st]||'#475569'}"></span>${statusLabel(st)}: ${count}</span>`;
     }
 }
 
@@ -732,9 +765,9 @@ function renderProgress(stats) {
 function populateCategoryFilter(stats) {
     const sel = document.getElementById('filterCategory');
     const previous = sel.value;
-    const cats = Object.keys(stats.by_category || {}).sort();
-    sel.innerHTML = '<option value="">All Categories</option>' +
-        cats.map(cat => `<option value="${esc(cat)}">${esc(cat)}</option>`).join('');
+    const cats = Object.keys(stats.by_category || {}).sort((a, b) => catLabel(a).localeCompare(catLabel(b), 'es'));
+    sel.innerHTML = '<option value="">Todas las categorías</option>' +
+        cats.map(cat => `<option value="${esc(cat)}">${esc(catLabel(cat))}</option>`).join('');
     sel.value = cats.includes(previous) ? previous : '';
 }
 
@@ -763,7 +796,9 @@ function typeBadgeClass(t) {
 function renderInventory() {
     const filtered = getFilteredObjects();
     filtered.sort((a, b) => {
-        let va = a[sortCol] ?? '', vb = b[sortCol] ?? '';
+        const shown = (o) => sortCol === 'category' ? catLabel(o.category)
+            : sortCol === 'object_type' ? typeLabel(o.object_type) : (o[sortCol] ?? '');
+        let va = shown(a), vb = shown(b);
         if (typeof va === 'string') va = va.toLowerCase();
         if (typeof vb === 'string') vb = vb.toLowerCase();
         if (va < vb) return -1 * sortDir;
@@ -771,25 +806,25 @@ function renderInventory() {
         return 0;
     });
 
-    document.getElementById('filterCount').textContent = `${filtered.length} of ${allObjects.length}`;
+    document.getElementById('filterCount').textContent = `${filtered.length} de ${allObjects.length}`;
 
     const tbody = document.getElementById('inventoryBody');
     if (!filtered.length) {
         tbody.innerHTML = `<tr><td colspan="9" style="color:var(--text-muted);padding:24px;text-align:center">${
-            allObjects.length ? 'No objects match the current filters.'
-                              : 'No objects loaded. Run <code>python import_data.py</code> and reload this page.'}</td></tr>`;
+            allObjects.length ? 'Ningún objeto coincide con los filtros.'
+                              : 'No hay objetos cargados. Ejecute <code>python import_data.py</code> y recargue la página.'}</td></tr>`;
         return;
     }
     tbody.innerHTML = filtered.map(o => {
         const flags = [];
-        if (o.is_legacy) flags.push(`<span class="flag-badge flag-legacy" title="${esc(o.legacy_reason||'')}">Legacy</span>`);
-        if (o.references_legacy) flags.push('<span class="flag-badge flag-refs-legacy">Refs Legacy</span>');
-        if (o.has_dynamic_sql) flags.push('<span class="flag-badge flag-dynamic">Dynamic SQL</span>');
+        if (o.is_legacy) flags.push(`<span class="flag-badge flag-legacy" title="${esc(o.legacy_reason||'')}">Heredado</span>`);
+        if (o.references_legacy) flags.push('<span class="flag-badge flag-refs-legacy" title="Depende de objetos heredados">Usa heredados</span>');
+        if (o.has_dynamic_sql) flags.push('<span class="flag-badge flag-dynamic">SQL dinámico</span>');
         const langHtml = o.language ? `<span class="lang-badge lang-${o.language}">${langLabel(o.language)}</span>` : '-';
         return `<tr>
             <td style="font-weight:500">${esc(o.name)}</td>
-            <td><span class="${typeBadgeClass(o.object_type)}">${o.object_type}</span></td>
-            <td><span class="${catBadgeClass(o.category)}">${esc(o.category)}</span></td>
+            <td><span class="${typeBadgeClass(o.object_type)}">${typeLabel(o.object_type)}</span></td>
+            <td><span class="${catBadgeClass(o.category)}">${esc(catLabel(o.category))}</span></td>
             <td>${langHtml}</td>
             <td>${flags.join(' ') || '-'}</td>
             <td style="font-size:11px;color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
@@ -797,21 +832,21 @@ function renderInventory() {
             <td>${o.loc}</td>
             <td>
                 <select class="status-select" data-name="${esc(o.name)}" onchange="updateStatus(this)"
-                    ${o.is_virtual ? `disabled title="Virtual node from ${esc(o.parent_name||'')}: unsplit to track status"` : ''}>
-                    ${['Not Started','In Progress','Migrated','Blocked','Deprecated'].map(s =>
-                        `<option value="${s}" ${o.migration_status===s?'selected':''}>${s}</option>`
+                    ${o.is_virtual ? `disabled title="Nodo virtual de ${esc(o.parent_name||'')}: revierta la división para registrar el estado"` : ''}>
+                    ${STATUSES.map(s =>
+                        `<option value="${s}" ${o.migration_status===s?'selected':''}>${statusLabel(s)}</option>`
                     ).join('')}
                 </select>
-                ${o.is_virtual ? `<div class="status-note">Split from ${esc(o.parent_name||'')}: unsplit to change</div>` : ''}
+                ${o.is_virtual ? `<div class="status-note">Dividido de ${esc(o.parent_name||'')}: revierta la división para cambiarlo</div>` : ''}
             </td>
-            <td><button class="btn-view" data-view="${esc(o.name)}">View</button></td>
+            <td><button class="btn-view" data-view="${esc(o.name)}">Ver</button></td>
         </tr>`;
     }).join('');
 }
 
-function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
+function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }  // objeto -> objetos
 function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML.replace(/'/g,'&#39;').replace(/"/g,'&quot;'); }
-function langLabel(l) { return l === 'snowflake_scripting' ? 'SF Script' : l === 'javascript' ? 'JS' : (l || '').toUpperCase(); }
+function langLabel(l) { return l === 'snowflake_scripting' ? 'Snowflake Scripting' : l === 'javascript' ? 'JS' : (l || '').toUpperCase(); }
 
 // ---- Sort ----
 document.querySelectorAll('.inv-table th[data-sort]').forEach(th => {
@@ -845,7 +880,7 @@ async function updateStatus(sel) {
             throw new Error(err.detail || r.statusText);
         }
     } catch (err) {
-        alert(`Failed to update status: ${err.message}`);
+        alert(`No se pudo actualizar el estado: ${err.message}`);
         if (obj) sel.value = obj.migration_status;
         return;
     }
@@ -872,17 +907,18 @@ async function viewCode(name) {
 
         const flags = [];
         if (data.language) flags.push(`<span class="lang-badge lang-${data.language}">${langLabel(data.language)}</span>`);
-        if (data.is_legacy) flags.push(`<span class="flag-badge flag-legacy" title="${esc(data.legacy_reason||'')}">${esc(data.legacy_reason||'Legacy')}</span>`);
-        if (data.references_legacy) flags.push('<span class="flag-badge flag-refs-legacy">References Legacy</span>');
-        if (data.has_dynamic_sql) flags.push('<span class="flag-badge flag-dynamic">Dynamic SQL</span>');
+        if (data.is_legacy) flags.push(`<span class="flag-badge flag-legacy" title="${esc(data.legacy_reason||'')}">${esc(data.legacy_reason||'Heredado')}</span>`);
+        if (data.references_legacy) flags.push('<span class="flag-badge flag-refs-legacy">Depende de objetos heredados</span>');
+        if (data.has_dynamic_sql) flags.push('<span class="flag-badge flag-dynamic">SQL dinámico</span>');
 
         document.getElementById('modalMeta').innerHTML = `
-            <span>Type: <strong>${esc(data.object_type)}</strong></span>
-            <span>Category: <strong>${esc(data.category)}</strong></span>
-            ${data.parse_method ? `<span>Parse: <strong>${esc(data.parse_method)}</strong></span>` : ''}
-            <span>LOC: <strong>${data.loc}</strong></span>
-            <span>Targets: <strong>${esc((data.target_tables||[]).join(', ')||'none')}</strong></span>
-            <span>Deps: <strong>${esc((data.dependencies||[]).join(', ')||'none')}</strong></span>
+            <span>Tipo: <strong>${esc(typeLabel(data.object_type))}</strong></span>
+            <span>Categoría: <strong>${esc(catLabel(data.category))}</strong></span>
+            ${data.reason ? `<span>Motivo: <strong>${esc(data.reason)}</strong></span>` : ''}
+            ${data.parse_method ? `<span>Análisis: <strong>${esc(PARSE_ES[data.parse_method] || data.parse_method)}</strong></span>` : ''}
+            <span>Líneas: <strong>${data.loc}</strong></span>
+            <span>Escribe en: <strong>${esc((data.target_tables||[]).join(', ')||'ninguna')}</strong></span>
+            <span>Lee de: <strong>${esc((data.dependencies||[]).join(', ')||'ninguna')}</strong></span>
             ${flags.length ? '<span>' + flags.join(' ') + '</span>' : ''}
         `;
 
@@ -890,20 +926,20 @@ async function viewCode(name) {
         if (data.category === 'Hybrid' && !data.is_virtual) {
             actionsEl.style.display = 'flex';
             actionsEl.innerHTML = `
-                <button class="btn-action btn-split" data-split="${esc(data.name)}">Split into ORCH + LOGIC</button>
+                <button class="btn-action btn-split" data-split="${esc(data.name)}">Dividir en ORCH + LOGIC</button>
             `;
         } else if (data.is_virtual && data.parent_name) {
             actionsEl.style.display = 'flex';
             actionsEl.innerHTML = `
-                <span style="font-size:12px;color:var(--text-muted)">Virtual node from ${esc(data.parent_name)}</span>
-                <button class="btn-action btn-unsplit" data-unsplit="${esc(data.parent_name)}">Unsplit (restore parent)</button>
+                <span style="font-size:12px;color:var(--text-muted)">Nodo virtual de ${esc(data.parent_name)}</span>
+                <button class="btn-action btn-unsplit" data-unsplit="${esc(data.parent_name)}">Revertir división (restaurar original)</button>
             `;
         } else {
             actionsEl.style.display = 'none';
         }
 
         const codeEl = document.getElementById('modalCode');
-        codeEl.textContent = data.ddl || '-- No DDL available';
+        codeEl.textContent = data.ddl || '-- Sin código de definición (DDL)';
         delete codeEl.dataset.highlighted;
         codeEl.className = data.language === 'javascript' ? 'language-javascript' : 'language-sql';
         hljs.highlightElement(codeEl);
@@ -912,13 +948,13 @@ async function viewCode(name) {
         if (history.length) {
             histEl.innerHTML = history.map(h => `
                 <div class="history-entry">
-                    <span><span class="history-action">${esc(h.action)}</span> ${h.old_state ? esc(h.old_state) + ' → ' : ''}${esc(h.new_state||'')}</span>
-                    <span class="history-time">${h.user ? esc(h.user) + ' · ' : ''}${h.timestamp ? new Date(h.timestamp).toLocaleString() : ''}</span>
+                    <span><span class="history-action">${esc(ACTION_ES[h.action] || h.action)}</span> ${esc(historyText(h))}</span>
+                    <span class="history-time">${h.user ? esc(USER_ES[h.user] || h.user) + ' · ' : ''}${h.timestamp ? new Date(h.timestamp).toLocaleString('es') : ''}</span>
                 </div>
             `).join('');
             document.getElementById('historyPanel').style.display = 'block';
         } else {
-            histEl.innerHTML = '<div class="history-entry" style="color:var(--text-muted)">No changes recorded</div>';
+            histEl.innerHTML = '<div class="history-entry" style="color:var(--text-muted)">Sin cambios registrados</div>';
             document.getElementById('historyPanel').style.display = 'block';
         }
 
@@ -926,32 +962,32 @@ async function viewCode(name) {
         document.querySelector('#codeModal .modal').scrollTop = 0;
         document.querySelector('#codeModal .modal-body').scrollTop = 0;
     } catch (err) {
-        alert(`Failed to load DDL: ${err.message}`);
+        alert(`No se pudo cargar el código: ${err.message}`);
     }
 }
 
 async function splitObject(name) {
-    if (!confirm(`Split ${name} into ORCH + LOGIC virtual nodes?`)) return;
+    if (!confirm(`¿Dividir ${name} en los nodos virtuales ORCH + LOGIC?`)) return;
     try {
         const r = await fetch(`${API}/nodes/${encodeURIComponent(name)}/split`, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: 'dashboard'}),
         });
-        if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'Split failed'); return; }
+        if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'No se pudo dividir'); return; }
         document.getElementById('codeModal').classList.remove('open');
         await init();
-    } catch (err) { alert(`Split error: ${err.message}`); }
+    } catch (err) { alert(`Error al dividir: ${err.message}`); }
 }
 
 async function unsplitObject(parentName) {
-    if (!confirm(`Unsplit ${parentName}? This removes the virtual nodes.`)) return;
+    if (!confirm(`¿Revertir la división de ${parentName}? Se eliminarán los nodos virtuales.`)) return;
     try {
         const r = await fetch(`${API}/nodes/${encodeURIComponent(parentName)}/unsplit`, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: 'dashboard'}),
         });
-        if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'Unsplit failed'); return; }
+        if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'No se pudo revertir la división'); return; }
         document.getElementById('codeModal').classList.remove('open');
         await init();
-    } catch (err) { alert(`Unsplit error: ${err.message}`); }
+    } catch (err) { alert(`Error al revertir la división: ${err.message}`); }
 }
 document.getElementById('modalClose').addEventListener('click', () => {
     document.getElementById('codeModal').classList.remove('open');
@@ -998,13 +1034,13 @@ function renderPipelines(objects, edges, clusters) {
 
     const chainsEl = document.getElementById('orchChains');
     if (roots.length === 0) {
-        chainsEl.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">No orchestration chains found.</p>';
+        chainsEl.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">No se encontraron cadenas de orquestación.</p>';
     } else {
         chainsEl.innerHTML = roots.map(root => {
             const targets = callEdges.filter(e => e.source === root).map(e => e.target);
             return `<div class="pipeline-card">
                 <h4><span class="pipeline-node" data-view="${esc(root)}">${esc(root)}</span>
-                    <span class="pipeline-arrow">calls →</span></h4>
+                    <span class="pipeline-arrow">llama a →</span></h4>
                 <div>${targets.map(t =>
                     `<span class="pipeline-node" data-view="${esc(t)}">${esc(t)}</span>`
                 ).join('')}</div>
@@ -1015,12 +1051,12 @@ function renderPipelines(objects, edges, clusters) {
     const clustersEl = document.getElementById('tableClusters');
     const clusterKeys = Object.keys(clusters).sort();
     if (clusterKeys.length === 0) {
-        clustersEl.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">No orphan clusters found.</p>';
+        clustersEl.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">No hay grupos de tablas sin orquestador.</p>';
     } else {
         clustersEl.innerHTML = clusterKeys.map(table => {
             const sps = clusters[table];
             return `<div class="pipeline-card">
-                <h4>Target: ${esc(table)} <span style="font-weight:400;color:var(--text-muted)">(${plural(sps.length, 'object')})</span></h4>
+                <h4>${table === 'STANDALONE' ? 'Sin tabla destino' : 'Tabla destino: ' + esc(table)} <span style="font-weight:400;color:var(--text-muted)">(${plural(sps.length, 'objeto')})</span></h4>
                 <div>${sps.map(s =>
                     `<span class="pipeline-node" data-view="${esc(s)}">${esc(s)}</span>`
                 ).join('')}</div>
@@ -1036,22 +1072,22 @@ function renderWaves(data) {
 
     if (data.cycles && data.cycles.length > 0) {
         html += `<div class="cycle-warn">
-            <strong>Circular dependencies detected (${data.cycles.length} objects):</strong>
+            <strong>Dependencias circulares detectadas (${plural(data.cycles.length, 'objeto')}):</strong>
             ${data.cycles.map(n => `<span class="pipeline-node" data-view="${esc(n)}">${esc(n)}</span>`).join(' ')}
-            <p style="margin-top:8px;font-size:12px;">These objects form dependency cycles and cannot be ordered into waves. Break the cycle to include them.</p>
+            <p style="margin-top:8px;font-size:12px;">Estos objetos forman ciclos de dependencias, o dependen de uno, y no pueden ordenarse en olas. Rompa el ciclo para incluirlos.</p>
         </div>`;
     }
 
     for (const wave of (data.waves || [])) {
         if (wave.objects.length === 0) continue;
         html += `<div class="wave-card">
-            <h4><span class="wave-num">${wave.wave}</span> Wave ${wave.wave}
-                <span style="font-weight:400;color:var(--text-muted);font-size:12px">${plural(wave.objects.length, 'object')}</span></h4>
+            <h4><span class="wave-num">${wave.wave}</span> Ola ${wave.wave}
+                <span style="font-weight:400;color:var(--text-muted);font-size:12px">${plural(wave.objects.length, 'objeto')}</span></h4>
             <div class="wave-items">
                 ${wave.objects.map(o => `
                     <span class="wave-item" data-view="${esc(o.name)}">
                         <span class="wave-status-dot" style="background:${STATUS_COLORS[o.migration_status]||'#475569'}"></span>
-                        <span class="${typeBadgeClass(o.object_type)}">${o.object_type[0].toUpperCase()}</span>
+                        <span class="${typeBadgeClass(o.object_type)}" title="${typeLabel(o.object_type)}">${typeLabel(o.object_type)[0].toUpperCase()}</span>
                         ${esc(o.name)}
                     </span>
                 `).join('')}
@@ -1059,7 +1095,7 @@ function renderWaves(data) {
         </div>`;
     }
 
-    if (!html) html = '<p style="color:var(--text-muted);font-size:13px;">No objects loaded.</p>';
+    if (!html) html = '<p style="color:var(--text-muted);font-size:13px;">No hay objetos cargados.</p>';
     container.innerHTML = html;
 }
 
@@ -1145,7 +1181,7 @@ function initGraph(objects, edges, clusters) {
             return {
                 id: name,
                 isCluster,
-                label: isCluster ? name.replace('cluster:', '') : name,
+                label: isCluster ? clusterLabel(name.replace('cluster:', '')) : name,
                 category: obj ? obj.category : (isCluster ? 'Cluster' : 'Unknown'),
                 type: obj ? obj.object_type : 'unknown',
                 r: isCluster ? 20 : (obj && obj.loc > 100 ? 8 : 6),
@@ -1230,10 +1266,10 @@ function initGraph(objects, edges, clusters) {
             const obj = objMap[d.id];
             tooltip.querySelector('.tt-name').textContent = d.label;
             tooltip.querySelector('.tt-detail').textContent = obj
-                ? `${obj.object_type} | ${obj.category} | ${obj.loc} LOC | ${obj.migration_status}`
-                : (d.isCluster ? 'Cluster node' : 'Unknown');
+                ? `${typeLabel(obj.object_type)} | ${catLabel(obj.category)} | ${obj.loc} líneas | ${statusLabel(obj.migration_status)}`
+                : (d.isCluster ? 'Grupo por tabla destino' : 'Desconocido');
             tooltip.querySelector('.tt-hint').textContent =
-                touch && obj && !d.isCluster ? 'Tap again to open' : '';
+                touch && obj && !d.isCluster ? 'Toque de nuevo para abrir' : '';
             tooltip.classList.add('visible');
             placeTooltip(e);
         };

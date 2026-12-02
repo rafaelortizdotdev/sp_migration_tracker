@@ -94,7 +94,7 @@ class TestProcedureClassification:
         """
         result = SQLAnalyzer.analyze_procedure("LOAD_FACT_SALES", ddl, [])
         assert result["category"] == "Transformation"
-        assert "dbt candidate" in result["reason"]
+        assert "candidato a dbt" in result["reason"]
 
     def test_orchestrator_calls_only(self):
         ddl = """
@@ -286,7 +286,7 @@ class TestProcedureClassification:
         known = ["NOTIFY_DONE"]
         result = SQLAnalyzer.analyze_procedure("LOAD_AND_CALL", ddl, known, called_by_count=1)
         assert result["category"] == "Hybrid"
-        assert "transformation" in result["reason"].lower()
+        assert "transformación" in result["reason"].lower()
 
     def test_hybrid_mostly_calls(self):
         """Low SQL-to-call ratio → Hybrid with 'Mostly orchestration' reason."""
@@ -303,7 +303,7 @@ class TestProcedureClassification:
         known = ["STEP_A", "STEP_B", "STEP_C"]
         result = SQLAnalyzer.analyze_procedure("ORCHESTRATE_PLUS", ddl, known, called_by_count=1)
         assert result["category"] == "Hybrid"
-        assert "orchestration" in result["reason"].lower()
+        assert "orquestación" in result["reason"].lower()
 
 
 # ---------------------------------------------------------------------------

@@ -25,11 +25,11 @@ def load_records(json_path: str) -> list:
         with open(json_path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except json.JSONDecodeError as e:
-        raise ImportFileError(f"{json_path} is not valid JSON (line {e.lineno}, column {e.colno}: {e.msg})")
+        raise ImportFileError(f"{json_path} no es un JSON válido (línea {e.lineno}, columna {e.colno}: {e.msg})")
     except UnicodeDecodeError:
-        raise ImportFileError(f"{json_path} is not a UTF-8 text file")
+        raise ImportFileError(f"{json_path} no es un archivo de texto UTF-8")
     if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
-        raise ImportFileError(f"{json_path} must contain a JSON array of objects")
+        raise ImportFileError(f"{json_path} debe contener un arreglo JSON de objetos")
     return data
 
 
@@ -37,7 +37,7 @@ def import_from_json(json_path: str):
     data = load_records(json_path)
     Base.metadata.create_all(bind=engine)
 
-    print(f"Loaded {len(data)} records from {json_path}")
+    print(f"Se leyeron {len(data)} registros de {json_path}")
 
     # Detect format
     is_legacy = any("sp_name" in item for item in data[:5])
@@ -109,7 +109,7 @@ def _import_legacy_sps(data: list):
             imported += 1
 
         db.commit()
-        print(f"\n[OK] Imported {imported} procedures, skipped {skipped}")
+        print(f"\n[OK] Importados {imported} procedimientos, omitidos {skipped}")
     except Exception as e:
         db.rollback()
         print(f"\n[ERROR] {e}")
@@ -188,8 +188,8 @@ def _import_multi_object(data: list):
                         break
 
         db.commit()
-        print(f"\n[OK] Imported: {counts['procedure']} procedures, {counts['view']} views, {counts['table']} tables")
-        print(f"     Skipped: {counts['skipped']}")
+        print(f"\n[OK] Importados: {counts['procedure']} procedimientos, {counts['view']} vistas, {counts['table']} tablas")
+        print(f"     Omitidos (ya existían): {counts['skipped']}")
     except Exception as e:
         db.rollback()
         print(f"\n[ERROR] {e}")
@@ -227,7 +227,7 @@ def _insert_object(db, analysis: dict):
 if __name__ == "__main__":
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "data", "lab_dataset.json")
     if not os.path.exists(path):
-        print(f"[ERROR] File not found: {path}")
+        print(f"[ERROR] No se encontró el archivo: {path}")
         sys.exit(1)
     try:
         import_from_json(path)

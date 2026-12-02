@@ -1,154 +1,162 @@
-# Changelog
+# Registro de cambios
 
-## Final round: data flow, Utility rule, JS objects
+## Interfaz en español
 
-- Waves follow data flow: a procedure that writes a table now migrates before every object that reads it (previously a view and the loader that fills its table could share a wave). Calls and references stay hard ordering; a data-flow edge that would close a loop is dropped instead of creating a cycle, and a call always wins over data flow
-- Utility: a procedure that reads tables and writes tables (a loader) is never Utility, however many callers it has; log writers and read-only checks still are
-- JS: `m.sql` reads only the objects `m` can be (an object variable, a list element via `[i]`, `for...of`, `.forEach`, `.push`), so an unused `{sql: ...}` elsewhere in the body no longer adds tables; a spread, computed key, method, `xs[i] = ...`/`unshift`/`splice`, or any assignment to the property falls back to every value, as before. `o['sql'] = ...` is now read too
-- Verified, not in the suite: 9,000 generated object/list programs (no leak from unused lists, no crash) and 9,000 more general JS programs; 2,200-object scale check, waves endpoint as fast as before
-- Sample dataset: SP_LOAD_FACT_INVENTORY goes from Utility to Transformation; waves 31/30/6/3/3 become 31/13/9/4/10/3/3; edges and dynamic flags unchanged
-- Tests: 270 total
+- Todo el texto visible está en español: tablero (pestañas, filtros, tabla, visor de código, historial, grafo, confirmaciones y errores), explicaciones del analizador, mensajes de error de la API, descripciones de Swagger, importador y `evaluate_corpus.py`
+- La API conserva sus valores internos en inglés (`Transformation`, `Not Started`, ...); el tablero los muestra traducidos
+- Prueba nueva que impide que vuelva a aparecer texto en inglés en el tablero
+- Explicaciones con concordancia de número ("1 operación", "3 operaciones"); fechas del historial en formato local español; el grupo de objetos sin tabla destino se muestra como "Sin tabla destino"
+- Pruebas: 275 en total
 
-## Round 5: cross-browser, API docs, adversarial pass
+## Ronda final: flujo de datos, regla de Utilitario, objetos en JS
 
-- Status: saving the status an object already has no longer writes a "Migrated → Migrated" history entry (the response says `"changed": false`)
-- API: an object whose name ends in `/history` (e.g. `REPORT/history`) opens itself instead of returning `REPORT`'s history; the raw path tells `%2F` from a real `/`
-- Split: a line that only mentions `CALL` inside a message or comment stays in the LOGIC node (one rule, `SQLAnalyzer.is_call_line`, for the split, the preview and call detection)
-- Inventory: virtual rows show why their status is locked ("Split from X: unsplit to change") as text, not only on hover
-- Verified, not in the suite: full walkthrough, touch graph and hostile names in Chrome, Firefox and WebKit (Safari's engine), no errors and identical results; Swagger "Try it out" (GET, PATCH with a body, a name with `/`) works offline in all three; 9,000 generated JS procedures: no crash, fallback, invented, truncated or commented-out table
-- Sample dataset: no analysis changes (73/73)
-- Tests: 245 total
+- Las olas siguen el flujo de datos: un procedimiento que escribe una tabla ahora migra antes que todo objeto que la lee (antes, una vista y el cargador que llena su tabla podían quedar en la misma ola). Las llamadas y las referencias siguen siendo un orden estricto; una arista de flujo de datos que cerraría un ciclo se descarta en lugar de crear uno, y una llamada siempre prevalece sobre el flujo de datos
+- Utilitario: un procedimiento que lee tablas y escribe tablas (un cargador) nunca es Utilitario, sin importar cuántos lo llamen; los que registran bitácoras y las verificaciones de solo lectura siguen siéndolo
+- JS: `m.sql` lee únicamente los objetos que `m` puede ser (una variable de objeto, un elemento de lista mediante `[i]`, `for...of`, `.forEach`, `.push`), de modo que un `{sql: ...}` sin usar en otra parte del cuerpo ya no agrega tablas; un operador de propagación (spread), una clave calculada, un método, `xs[i] = ...`/`unshift`/`splice`, o cualquier asignación a la propiedad recurre a todos los valores, como antes. Ahora también se lee `o['sql'] = ...`
+- Verificado, fuera del conjunto de pruebas: 9.000 programas generados de objetos/listas (sin filtraciones desde listas sin usar, sin fallos) y otros 9.000 programas JS más generales; verificación de escala con 2.200 objetos, el endpoint de olas tan rápido como antes
+- Conjunto de datos de ejemplo: SP_LOAD_FACT_INVENTORY pasa de Utilitario a Transformación; las olas 31/30/6/3/3 pasan a ser 31/13/9/4/10/3/3; las aristas y los indicadores de SQL dinámico no cambian
+- Pruebas: 270 en total
 
-## Helpers, names with '/', touch graph
+## Ronda 5: compatibilidad entre navegadores, documentación de la API, revisión adversarial
 
-- JS: a helper function's parameters take the arguments of every call (`function run(sql)`, `const exec = (q) => ...`, `obj.go = function (q)`), so SQL routed through a helper is analyzed; expression-bodied arrows are scopes too; a helper that is never called stays dynamic
-- SQL: a `CALL` inside a string literal counts only when the string is itself a CALL statement (`EXECUTE IMMEDIATE 'CALL ...'`); `'step 3: CALL X failed'` is text
-- API: object names may contain `/` (`/objects/{name:path}`, split, unsplit, preview, history); previously such objects returned 404
-- Graph on touch screens: the first tap shows the node summary ("Tap again to open"), a second tap opens the code, tapping elsewhere dismisses it; taps pick the nearest node within 22 screen pixels at any zoom (a hit on a node's shape wins); double-tap zoom is off; the tooltip stays inside the viewport. Mouse behaviour is unchanged
-- Sample dataset: no analysis changes (73/73 identical to the previous commit)
-- Tests: 241 total
+- Estado: guardar el estado que un objeto ya tiene ya no escribe una entrada de historial "Migrated → Migrated" (la respuesta indica `"changed": false`)
+- API: un objeto cuyo nombre termina en `/history` (por ejemplo `REPORT/history`) se abre a sí mismo en lugar de devolver el historial de `REPORT`; la ruta sin procesar distingue `%2F` de un `/` real
+- División: una línea que solo menciona `CALL` dentro de un mensaje o comentario permanece en el nodo LOGIC (una sola regla, `SQLAnalyzer.is_call_line`, para la división, la vista previa y la detección de llamadas)
+- Inventario: las filas virtuales muestran por qué su estado está bloqueado ("Dividido de X: revierta la división para cambiarlo") como texto, y no solo al pasar el cursor
+- Verificado, fuera del conjunto de pruebas: recorrido completo, grafo táctil y nombres hostiles en Chrome, Firefox y WebKit (el motor de Safari), sin errores y con resultados idénticos; "Try it out" de Swagger (GET, PATCH con cuerpo, un nombre con `/`) funciona sin conexión en los tres; 9.000 procedimientos JS generados: sin fallos, sin recurrir al respaldo, sin tablas inventadas, truncadas ni comentadas
+- Conjunto de datos de ejemplo: sin cambios en el análisis (73/73)
+- Pruebas: 245 en total
 
-## JS: SQL held in variables
+## Funciones auxiliares, nombres con '/', grafo táctil
 
-- `sqlText: q` now resolves `q` to every string assigned to it (`var`/`let`/`const`, reassignment, `+=`, `+` concatenation; double, single and backtick quotes); `snowflake.createStatement` and `snowflake.execute` alike
-- Runtime parts (`${...}`, non-literal operands, unresolvable expressions) become a placeholder; any table touching it is dropped whole, never truncated; `has_dynamic_sql` is set only when a statement really contains one
-- SQL and `CALL`s inside JS comments are ignored
-- (first commit) Inline `sqlText: "..."` path unchanged; sample-dataset results unchanged (73/73 identical); superseded below
-- Hardening: `q = q + ...` is an append; `\xHH`, `\uHHHH`, `\u{...}` escapes and line continuations are decoded; quoted `"sqlText"` keys, the `{sqlText}` shorthand and parenthesized concatenations are resolved; an unterminated string is never trusted
-- Hardening: a resolver failure is logged and the procedure keeps its previous analysis instead of breaking the import; chained assignments (`a = b = ...`) scan linearly (20,000-deep chain: 39 s to 0.3 s); bodies over 2 MB are flagged dynamic without resolution
-- Resolution moved to `backend/services/js_sql.py` and extended: known variables inside concatenations, ternaries (both branches), array elements (`[i]`, `for...of`, `.forEach`/`.map` callbacks, `.push`), object properties (`m.sql`), `.replace`/`.replaceAll`/`.toUpperCase`/`.toLowerCase`/`.trim`/`.concat`; function, parameter and `let`/`const` block scoping; regex literals are skipped when stripping comments
-- Inline `sqlText: "..." + x` concatenations are evaluated whole (previously only the first string was read); a statement assembled from non-literal parts counts as dynamic SQL even when its values are known
-- `CREATE TABLE ... AS SELECT` inside JS is a write; a name sqlglot cuts short (`DW.INNER` read as a JOIN keyword) is dropped instead of becoming `DW.`; CALL detection skips the full parse on bodies over 200 KB (3 MB body: 69 s to 1.6 s)
-- Sample dataset: SP_JS_GENERATE_REPORT and SP_JS_MULTI_TABLE_SYNC gain their tables; SP_JS_ERROR_HANDLER, SP_JS_PARTITION_CLEANUP and SP_JS_VALIDATE_SCHEMA are now flagged dynamic; waves 32/29/6/3/3 become 31/30/6/3/3; graph edges 106 to 115; categories unchanged
-- Tests: 229 total
+- JS: los parámetros de una función auxiliar reciben los argumentos de cada llamada (`function run(sql)`, `const exec = (q) => ...`, `obj.go = function (q)`), de modo que el SQL que pasa por una función auxiliar se analiza; las funciones flecha con cuerpo de expresión también son ámbitos; una función auxiliar que nunca se llama sigue siendo dinámica
+- SQL: un `CALL` dentro de un literal de cadena cuenta solo cuando la cadena es en sí una sentencia CALL (`EXECUTE IMMEDIATE 'CALL ...'`); `'step 3: CALL X failed'` es texto
+- API: los nombres de objetos pueden contener `/` (`/objects/{name:path}`, split, unsplit, preview, history); antes, tales objetos devolvían 404
+- Grafo en pantallas táctiles: el primer toque muestra el resumen del nodo ("Toque de nuevo para abrir"), un segundo toque abre el código y tocar en otro lugar lo descarta; los toques seleccionan el nodo más cercano dentro de 22 píxeles de pantalla con cualquier zoom (un toque sobre la forma de un nodo tiene prioridad); el zoom con doble toque está desactivado; la información emergente permanece dentro del área visible. El comportamiento con el mouse no cambia
+- Conjunto de datos de ejemplo: sin cambios en el análisis (73/73 idéntico a la confirmación anterior)
+- Pruebas: 241 en total
 
-## Pre-defense deep test, round 3
+## JS: SQL almacenado en variables
 
-- Analyzer: comment stripping is string-aware (SQL `'a--b'`, `'/*'` and JS `"http://..."` no longer delete real code); sample-dataset results unchanged
-- Dashboard: object names travel in `data-*` attributes with one delegated click handler (apostrophes and backslashes in names broke inline `onclick`)
-- Category filter keeps its selection after split/unsplit; a status change re-renders the filtered table and reports network errors
-- Code viewer: the newest request wins and it opens scrolled to the top; the graph stops the previous force simulation before rebuilding
-- Scale check (not in the suite): 2,200 synthetic objects import in 3.4 s, API responses under 70 ms, page ready in 0.9 s, full dependency graph stays responsive
-- Known limit: an object name containing `/` cannot be opened (it splits the URL path)
-- Tests: 196 total
+- `sqlText: q` ahora resuelve `q` a cada cadena que se le asigna (`var`/`let`/`const`, reasignación, `+=`, concatenación con `+`; comillas dobles, simples y de plantilla); tanto en `snowflake.createStatement` como en `snowflake.execute`
+- Las partes que se conocen solo en tiempo de ejecución (`${...}`, operandos que no son literales, expresiones imposibles de resolver) se convierten en un marcador de posición; toda tabla que lo involucre se descarta por completo, nunca se trunca; `has_dynamic_sql` se activa solo cuando una sentencia realmente contiene uno
+- Se ignoran el SQL y los `CALL` dentro de comentarios de JS
+- (primera confirmación) La ruta en línea `sqlText: "..."` no cambia; los resultados del conjunto de datos de ejemplo no cambian (73/73 idénticos); reemplazada por lo siguiente
+- Refuerzo: `q = q + ...` es una concatenación al final; se decodifican las secuencias `\xHH`, `\uHHHH`, `\u{...}` y las continuaciones de línea; se resuelven las claves `"sqlText"` entre comillas, la forma abreviada `{sqlText}` y las concatenaciones entre paréntesis; una cadena sin cerrar nunca se considera confiable
+- Refuerzo: un fallo del resolvedor se registra y el procedimiento conserva su análisis anterior en lugar de interrumpir la importación; las asignaciones encadenadas (`a = b = ...`) se recorren de forma lineal (cadena de 20.000 niveles: de 39 s a 0,3 s); los cuerpos de más de 2 MB se marcan como dinámicos sin resolverlos
+- La resolución se movió a `backend/services/js_sql.py` y se amplió: variables conocidas dentro de concatenaciones, operadores ternarios (ambas ramas), elementos de arreglos (`[i]`, `for...of`, funciones de retorno de `.forEach`/`.map`, `.push`), propiedades de objetos (`m.sql`), `.replace`/`.replaceAll`/`.toUpperCase`/`.toLowerCase`/`.trim`/`.concat`; alcance por función, parámetro y bloque `let`/`const`; los literales de expresiones regulares se omiten al eliminar comentarios
+- Las concatenaciones en línea `sqlText: "..." + x` se evalúan completas (antes solo se leía la primera cadena); una sentencia armada a partir de partes que no son literales cuenta como SQL dinámico aunque se conozcan sus valores
+- `CREATE TABLE ... AS SELECT` dentro de JS es una escritura; un nombre que sqlglot corta a medias (`DW.INNER` interpretado como la palabra clave JOIN) se descarta en lugar de convertirse en `DW.`; la detección de CALL omite el análisis completo en cuerpos de más de 200 KB (cuerpo de 3 MB: de 69 s a 1,6 s)
+- Conjunto de datos de ejemplo: SP_JS_GENERATE_REPORT y SP_JS_MULTI_TABLE_SYNC ganan sus tablas; SP_JS_ERROR_HANDLER, SP_JS_PARTITION_CLEANUP y SP_JS_VALIDATE_SCHEMA ahora se marcan como dinámicos; las olas 32/29/6/3/3 pasan a ser 31/30/6/3/3; las aristas del grafo pasan de 106 a 115; las categorías no cambian
+- Pruebas: 229 en total
 
-## Pre-defense deep test, round 2
+## Prueba profunda previa a la defensa, ronda 3
 
-- History timestamps are sent as UTC with an offset, so the dashboard shows local time (were off by the UTC offset)
-- `.dockerignore` keeps proprietary inputs, local databases and `kpi/` out of images; containers import the sample data before serving
-- Analyzer: audit columns such as `ETL_UPDATED_AT` no longer trigger "ETL Control"; concatenated dynamic SQL no longer yields a bogus `DW.` table; `CREATE TABLE ... AS` counts as a write
-- Clusters: tables read or written by any object are no longer listed as orphans (STANDALONE held all 31 tables)
-- Split nodes: `EXECUTE AS CALLER` is no longer treated as a CALL; LOGIC keeps the parent's reads in the graph; list and detail agree on LOC
-- Dashboard: singular "1 object"
-- Tests: 187 total
+- Analizador: la eliminación de comentarios distingue las cadenas (el SQL `'a--b'`, `'/*'` y el JS `"http://..."` ya no borran código real); los resultados del conjunto de datos de ejemplo no cambian
+- Tablero: los nombres de objetos viajan en atributos `data-*` con un único manejador de clics delegado (los apóstrofos y las barras invertidas en los nombres rompían el `onclick` en línea)
+- El filtro de categoría conserva su selección tras dividir o revertir la división; un cambio de estado vuelve a dibujar la tabla filtrada e informa los errores de red
+- Visor de código: prevalece la solicitud más reciente y se abre desplazado al inicio; el grafo detiene la simulación de fuerzas anterior antes de reconstruirse
+- Verificación de escala (fuera del conjunto de pruebas): 2.200 objetos sintéticos se importan en 3,4 s, las respuestas de la API tardan menos de 70 ms, la página está lista en 0,9 s y el grafo completo de dependencias sigue respondiendo con fluidez
+- Límite conocido: un objeto cuyo nombre contiene `/` no se puede abrir (divide la ruta de la URL)
+- Pruebas: 196 en total
 
-## Pre-defense deep test
+## Prueba profunda previa a la defensa, ronda 2
 
-- Split nodes work in every view: their detail and history open (Unsplit is reachable from the UI), they appear in migration waves, callers of a split procedure follow its ORCH node, and header totals match inventory rows
-- Status is disabled on split nodes (it belongs to the original object) with an explanatory API error
-- Dashboard: status changes refresh the migration waves, the graph rebuilds after split/unsplit, Escape closes the code viewer, empty inventory explains how to load data
-- Clusters skip split (hidden) objects
-- Importer: rejects malformed files with a one-line error instead of a traceback; sqlglot parser warnings no longer flood the console
-- Default database path resolves inside the repo, so the app starts from any working directory
-- Tests: 10 new split-node tests in `test_phase2.py`, `test_robustness.py` (12) (174 total)
+- Las marcas de tiempo del historial se envían en UTC con su desfase, de modo que el tablero muestra la hora local (antes estaban desfasadas según el huso horario)
+- `.dockerignore` mantiene fuera de las imágenes los insumos propietarios, las bases de datos locales y `kpi/`; los contenedores importan los datos de ejemplo antes de comenzar a servir
+- Analizador: las columnas de auditoría como `ETL_UPDATED_AT` ya no activan "ETL Control"; el SQL dinámico concatenado ya no produce una tabla `DW.` falsa; `CREATE TABLE ... AS` cuenta como escritura
+- Grupos: las tablas leídas o escritas por cualquier objeto ya no se listan como huérfanas (STANDALONE contenía las 31 tablas)
+- Nodos divididos: `EXECUTE AS CALLER` ya no se trata como un CALL; LOGIC conserva las lecturas del padre en el grafo; la lista y el detalle coinciden en las líneas de código (LOC)
+- Tablero: "1 objeto" en singular
+- Pruebas: 187 en total
 
-## Pre-defense hardening
+## Prueba profunda previa a la defensa
 
-- Migration waves now include read dependencies: views and procedures land after the tables and views they read (previously every view sat in Wave 0)
-- Call graph: bounded repulsion, centering gravity and zoom-to-fit, so disconnected groups no longer drift off-canvas
-- `/docs` serves a vendored Swagger UI 5.17.14; ReDoc disabled (it required a CDN)
-- Inline favicon; inventory table and tab bar scroll horizontally on narrow screens
-- Pydantic models use `ConfigDict` instead of the deprecated `class Config`
-- Tests: `test_offline.py` (5) guards against external assets; wave test for view-after-table (152 total)
+- Los nodos divididos funcionan en todas las vistas: su detalle y su historial se abren (se puede llegar a revertir la división desde la interfaz), aparecen en las olas de migración, los llamadores de un procedimiento dividido siguen a su nodo ORCH y los totales del encabezado coinciden con las filas del inventario
+- El estado está deshabilitado en los nodos divididos (pertenece al objeto original) y la API devuelve un error explicativo
+- Tablero: los cambios de estado actualizan las olas de migración, el grafo se reconstruye tras dividir o revertir la división, Escape cierra el visor de código y un inventario vacío explica cómo cargar datos
+- Los grupos omiten los objetos divididos (ocultos)
+- Importador: rechaza los archivos mal formados con un error de una sola línea en lugar de un traceback; las advertencias del analizador de sqlglot ya no inundan la consola
+- La ruta predeterminada de la base de datos se resuelve dentro del repositorio, de modo que la aplicación inicia desde cualquier directorio de trabajo
+- Pruebas: 10 pruebas nuevas de nodos divididos en `test_phase2.py`, `test_robustness.py` (12) (174 en total)
 
-## Phase 5 — Release hygiene
+## Refuerzo previo a la defensa
 
-- Added `evaluate_corpus.py`: standalone analyzer that prints summary stats without importing to a database
-- Updated `README.md` with accurate architecture, API endpoints, test counts, and feature descriptions
-- Reviewed `.gitignore`: proprietary files excluded, vendor assets included
-- Added `CHANGES.md` (this file)
+- Las olas de migración ahora incluyen las dependencias de lectura: las vistas y los procedimientos quedan después de las tablas y vistas que leen (antes todas las vistas estaban en la Ola 0)
+- Grafo de dependencias: repulsión acotada, gravedad de centrado y ajuste del zoom al contenido, de modo que los grupos desconectados ya no se salen del lienzo
+- `/docs` sirve una versión incluida localmente de Swagger UI 5.17.14; ReDoc deshabilitado (requería un CDN)
+- Favicon en línea; la tabla del inventario y la barra de pestañas se desplazan horizontalmente en pantallas estrechas
+- Los modelos de Pydantic usan `ConfigDict` en lugar de la clase `class Config`, que está obsoleta
+- Pruebas: `test_offline.py` (5) protege contra recursos externos; prueba de olas para vista-después-de-tabla (152 en total)
 
-## Phase 4 — Missing UI scope
+## Fase 5 — Higiene de la versión
 
-### New API endpoints
-- `GET /api/waves` — topological sort using Kahn's algorithm, returns migration waves and detected cycles
-- `GET /api/objects/{name}/history` — change log entries for a named object
+- Se agregó `evaluate_corpus.py`: analizador independiente que imprime estadísticas resumidas sin importar a una base de datos
+- Se actualizó `README.md` con la arquitectura, los endpoints de la API, los conteos de pruebas y las descripciones de funciones, todos precisos
+- Se revisó `.gitignore`: archivos propietarios excluidos, recursos de terceros incluidos
+- Se agregó `CHANGES.md` (este archivo)
 
-### Dashboard enhancements
-- **Migration Order tab** — wave cards showing which objects can migrate in parallel, with cycle detection warnings
-- **Language badge** — SQL, JS, SF Script badges in inventory table and detail modal
-- **Legacy flags** — `Legacy`, `Refs Legacy`, `Dynamic SQL` flag badges in inventory table and detail modal
-- **Split controls** — split/unsplit buttons in the detail modal for Hybrid procedures
-- **Change history panel** — shows ChangeLog entries at the bottom of the detail modal
-- **Syntax highlighting** — JavaScript procedures highlighted as JS instead of SQL
+## Fase 4 — Alcance faltante de la interfaz
 
-### Tests added
-- `test_phase4.py`: 18 tests covering wave computation, cycle detection, history endpoint, and language/legacy API fields
+### Nuevos endpoints de la API
+- `GET /api/waves` — ordenamiento topológico mediante el algoritmo de Kahn; devuelve las olas de migración y los ciclos detectados
+- `GET /api/objects/{name}/history` — entradas del historial de cambios de un objeto determinado
 
-## Phase 3 — Realistic fictitious dataset
+### Mejoras del tablero
+- **Pestaña Orden de migración** — tarjetas de olas que muestran qué objetos pueden migrarse en paralelo, con advertencias de detección de ciclos
+- **Insignia de lenguaje** — insignias SQL, JS y SF Script en la tabla del inventario y en la ventana de detalle
+- **Indicadores de objeto heredado** — insignias `Legacy`, `Refs Legacy` y `Dynamic SQL` en la tabla del inventario y en la ventana de detalle
+- **Controles de división** — botones de dividir y revertir la división en la ventana de detalle para los procedimientos híbridos
+- **Panel de historial de cambios** — muestra las entradas de ChangeLog al final de la ventana de detalle
+- **Resaltado de sintaxis** — los procedimientos en JavaScript se resaltan como JS en lugar de SQL
 
-- Expanded `lab_dataset.json` from 43 to 73 objects:
-  - 31 procedures (20 SQL, 8 JavaScript, 3 Snowflake Scripting)
-  - 11 views (including legacy-referencing and nested CTE views)
-  - 31 tables (including 7 new tables for JS procedure targets)
-- Added single-quote body procedure (`SP_COMPACT_UPSERT`)
-- Added cross-language orchestrator (`SP_MASTER_PIPELINE` calling JS + scripting procs)
-- Demonstrated `references_legacy` via `V_SALES_DRIFT_CHECK` referencing `FACT_SALES_BAK`
+### Pruebas agregadas
+- `test_phase4.py`: 18 pruebas que cubren el cálculo de olas, la detección de ciclos, el endpoint de historial y los campos de lenguaje y de objetos heredados de la API
 
-## Phase 2 — Legacy as a flag, not a category
+## Fase 3 — Conjunto de datos ficticio realista
 
-### Analyzer changes
-- Removed "Legacy" from `CATEGORIES` and `VIEW_CATEGORIES` lists
-- Added `LEGACY_PATTERNS` class attribute: configurable list of `(regex, label)` tuples
-- Added `check_legacy(name, schema_name)` — checks object's own name and schema, not DDL body
-- `classify_procedure` and `classify_view` no longer return "Legacy" — they always return a real structural category
-- All `analyze_*` methods return `is_legacy`, `legacy_reason`, `references_legacy` fields
+- Se amplió `lab_dataset.json` de 43 a 73 objetos:
+  - 31 procedimientos (20 SQL, 8 JavaScript, 3 Snowflake Scripting)
+  - 11 vistas (incluidas vistas que referencian objetos heredados y vistas anidadas con CTE)
+  - 31 tablas (incluidas 7 tablas nuevas como destino de los procedimientos JS)
+- Se agregó un procedimiento con cuerpo entre comillas simples (`SP_COMPACT_UPSERT`)
+- Se agregó un orquestador entre lenguajes (`SP_MASTER_PIPELINE`, que llama a procedimientos JS y de scripting)
+- Se demostró `references_legacy` con `V_SALES_DRIFT_CHECK`, que referencia a `FACT_SALES_BAK`
 
-### Model changes
-- Added `is_legacy` (Boolean), `legacy_reason` (Text), `references_legacy` (Boolean) columns to `SourceObject`
+## Fase 2 — Lo heredado como indicador, no como categoría
 
-### Import changes
-- Second pass after import computes `references_legacy` by checking if any deps/calls/targets reference legacy-named objects
+### Cambios en el analizador
+- Se eliminó "Legacy" de las listas `CATEGORIES` y `VIEW_CATEGORIES`
+- Se agregó el atributo de clase `LEGACY_PATTERNS`: lista configurable de tuplas `(regex, label)`
+- Se agregó `check_legacy(name, schema_name)` — verifica el nombre y el esquema del propio objeto, no el cuerpo del DDL
+- `classify_procedure` y `classify_view` ya no devuelven "Legacy": siempre devuelven una categoría estructural real
+- Todos los métodos `analyze_*` devuelven los campos `is_legacy`, `legacy_reason` y `references_legacy`
 
-### Tests
-- Updated 8 existing legacy tests to assert real categories + `is_legacy` flag
-- Added `TestLegacyFlag` class with 7 tests for `check_legacy`, configurable patterns, false positive guards
+### Cambios en los modelos
+- Se agregaron las columnas `is_legacy` (Boolean), `legacy_reason` (Text) y `references_legacy` (Boolean) a `SourceObject`
 
-## Phase 1 — JavaScript procedure support
+### Cambios en la importación
+- Una segunda pasada tras la importación calcula `references_legacy` verificando si alguna dependencia, llamada o destino referencia objetos con nombres heredados
 
-### Analyzer changes
-- Added language detection: `sql`, `javascript`, `snowflake_scripting`
-- Added JS string tokenizer: extracts `sqlText:` values from `snowflake.createStatement()` patterns
-- Added single-quote delimited body extraction (`AS '...'` with `''` escape handling)
-- Added `EXECUTE IMMEDIATE` dynamic SQL detection
-- Added MERGE double-counting fix: strip MERGE blocks before counting INSERT/UPDATE/DELETE
-- `_strip_comments` preserves `//` comments (needed by JS tokenizer)
+### Pruebas
+- Se actualizaron 8 pruebas existentes de objetos heredados para verificar las categorías reales y el indicador `is_legacy`
+- Se agregó la clase `TestLegacyFlag` con 7 pruebas para `check_legacy`, patrones configurables y protección contra falsos positivos
 
-### Model changes
-- Added `language` (String), `has_dynamic_sql` (Boolean), `parse_method` (String) columns to `SourceObject`
+## Fase 1 — Compatibilidad con procedimientos en JavaScript
 
-### API changes
-- `ObjectResponse` includes `language`, `has_dynamic_sql`, `parse_method` fields
+### Cambios en el analizador
+- Se agregó la detección de lenguaje: `sql`, `javascript`, `snowflake_scripting`
+- Se agregó un tokenizador de cadenas JS: extrae los valores de `sqlText:` de los patrones `snowflake.createStatement()`
+- Se agregó la extracción de cuerpos delimitados por comillas simples (`AS '...'` con manejo del escape `''`)
+- Se agregó la detección de SQL dinámico mediante `EXECUTE IMMEDIATE`
+- Se agregó la corrección del doble conteo de MERGE: se eliminan los bloques MERGE antes de contar INSERT/UPDATE/DELETE
+- `_strip_comments` conserva los comentarios `//` (necesarios para el tokenizador de JS)
 
-### Tests
-- Added `TestLanguageDetection` (8 tests), `TestJavaScriptProcedures` (6 tests), `TestSingleQuoteBody` (3 tests), `TestExecuteImmediate` (2 tests), `TestMergeCount` (2 tests)
+### Cambios en los modelos
+- Se agregaron las columnas `language` (String), `has_dynamic_sql` (Boolean) y `parse_method` (String) a `SourceObject`
+
+### Cambios en la API
+- `ObjectResponse` incluye los campos `language`, `has_dynamic_sql` y `parse_method`
+
+### Pruebas
+- Se agregaron `TestLanguageDetection` (8 pruebas), `TestJavaScriptProcedures` (6 pruebas), `TestSingleQuoteBody` (3 pruebas), `TestExecuteImmediate` (2 pruebas) y `TestMergeCount` (2 pruebas)

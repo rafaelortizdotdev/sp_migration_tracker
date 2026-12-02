@@ -84,35 +84,35 @@ def evaluate(json_path: str):
                 refs_legacy_count += 1
                 break
 
-    print(f"Dataset: {json_path}")
-    print(f"Total objects: {len(data)} ({len(procedures)} procedures, {len(views)} views, {len(tables)} tables)")
-    print(f"Total LOC: {total_loc}")
+    print(f"Conjunto de datos: {json_path}")
+    print(f"Total de objetos: {len(data)} ({len(procedures)} procedimientos, {len(views)} vistas, {len(tables)} tablas)")
+    print(f"Total de líneas: {total_loc}")
     print()
 
-    print("Category distribution:")
+    print("Distribución por categoría:")
     for cat, count in sorted(cat_counts.items(), key=lambda x: -x[1]):
         print(f"  {cat:25s} {count:3d}")
     print()
 
-    print("Language distribution (procedures):")
+    print("Distribución por lenguaje (procedimientos):")
     for lang, count in sorted(lang_counts.items(), key=lambda x: -x[1]):
         print(f"  {lang:25s} {count:3d}")
     print()
 
-    print("Parse method distribution (procedures):")
+    print("Método de análisis (procedimientos):")
     for method, count in sorted(parse_counts.items(), key=lambda x: -x[1]):
         print(f"  {method:25s} {count:3d}")
     print()
 
-    print(f"Legacy objects:               {legacy_count}")
-    print(f"References legacy:            {refs_legacy_count}")
-    print(f"Dynamic SQL:                  {dynamic_sql_count}")
+    print(f"Objetos heredados:            {legacy_count}")
+    print(f"Dependen de heredados:        {refs_legacy_count}")
+    print(f"SQL dinámico:                 {dynamic_sql_count}")
 
     call_edges = sum(len(v) for v in proc_calls.values())
-    print(f"Call graph edges:             {call_edges}")
+    print(f"Aristas de llamada:           {call_edges}")
 
     roots = [n for n in all_proc_names if called_by[n] == 0 and proc_calls.get(n)]
-    print(f"Root orchestrators:           {len(roots)}")
+    print(f"Orquestadores raíz:           {len(roots)}")
     if roots:
         for r in sorted(roots):
             print(f"  - {r}")
@@ -121,6 +121,6 @@ def evaluate(json_path: str):
 if __name__ == "__main__":
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "data", "lab_dataset.json")
     if not os.path.exists(path):
-        print(f"[ERROR] File not found: {path}")
+        print(f"[ERROR] No se encontró el archivo: {path}")
         sys.exit(1)
     evaluate(path)

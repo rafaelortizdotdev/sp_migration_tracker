@@ -1,10 +1,10 @@
-# Snowflake Migration Tracker
+# Seguimiento de Migración (Snowflake → Airflow/dbt)
 
-Web application for planning and tracking the migration of Snowflake objects (stored procedures, views, tables) to Airflow/dbt.
+Aplicación web para planificar y dar seguimiento a la migración de objetos de Snowflake (procedimientos almacenados, vistas, tablas) hacia Airflow/dbt.
 
-Built with **FastAPI**, **SQLAlchemy**, **sqlglot** for AST-based SQL parsing, and **D3.js** for interactive call graph visualization.
+Construida con **FastAPI**, **SQLAlchemy**, **sqlglot** para el análisis de SQL basado en AST y **D3.js** para la visualización interactiva del grafo de dependencias.
 
-## Quick Start
+## Inicio rápido
 
 ```bash
 pip install -r requirements.txt
@@ -12,144 +12,145 @@ python import_data.py                          # loads data/lab_dataset.json
 uvicorn backend.main:app --reload              # http://127.0.0.1:8000
 ```
 
-## Architecture
+## Arquitectura
 
 ```
-import_data.py          -> Parses JSON, runs sqlglot analyzer, loads SQLite
-evaluate_corpus.py      -> Standalone analysis: runs analyzer, prints summary stats
+import_data.py          -> Lee el JSON, ejecuta el analizador (sqlglot) y carga SQLite
+evaluate_corpus.py      -> Análisis independiente: ejecuta el analizador e imprime un resumen
 backend/
-  main.py               -> FastAPI app factory, Jinja2 templates
-  database.py            -> SQLAlchemy engine + session
-  models.py              -> SourceObject, MigrationState, VirtualNode, DAGGroup, ChangeLog
+  main.py               -> Aplicación FastAPI y plantillas Jinja2
+  database.py           -> Motor y sesión de SQLAlchemy
+  models.py             -> SourceObject, MigrationState, VirtualNode, DAGGroup, ChangeLog
   services/
-    analyzer.py          -> SQLAnalyzer: sqlglot AST parsing + regex fallback
+    analyzer.py         -> SQLAnalyzer: análisis con árboles sintácticos (sqlglot) y respaldo con expresiones regulares
+    js_sql.py           -> Resolución estática del SQL en procedimientos JavaScript
   routes/
-    sps.py               -> /api/objects, /api/stats, /api/edges, /api/clusters, /api/waves
-    virtual_nodes.py     -> /api/nodes/{name}/split, unsplit, preview
+    sps.py              -> /api/objects, /api/stats, /api/edges, /api/clusters, /api/waves
+    virtual_nodes.py    -> /api/nodes/{name}/split, unsplit, split-preview
   frontend/
     templates/
-      dashboard.html     -> Single-page dashboard (D3, Highlight.js)
-    static/vendor/       -> Vendored D3.js v7.9.0, Highlight.js v11.9.0 (no CDN)
+      dashboard.html    -> Tablero de una sola página (D3, Highlight.js), en español
+    static/vendor/      -> D3.js v7.9.0, Highlight.js v11.9.0 y Swagger UI incluidos localmente (sin CDN)
 tests/
-  conftest.py            -> In-memory SQLite with StaticPool
-  test_analyzer.py       -> 152 unit tests (classification, extraction, language, legacy)
-  test_api.py            -> 27 API integration tests
-  test_phase2.py         -> 32 virtual splitting tests (incl. split nodes across every view)
-  test_phase4.py         -> 30 migration waves (incl. data flow), history, language/legacy API tests
-  test_offline.py        -> 5 offline-asset tests (dashboard and /docs need no network)
-  test_robustness.py     -> 24 startup, importer and dashboard-consistency tests
+  conftest.py           -> SQLite en memoria con StaticPool
+  test_analyzer.py      -> 152 pruebas unitarias (clasificación, extracción, lenguaje, objetos heredados, JavaScript)
+  test_api.py           -> 27 pruebas de integración de la API
+  test_phase2.py        -> 32 pruebas de división virtual (incl. nodos divididos en todas las vistas)
+  test_phase4.py        -> 30 pruebas de olas de migración (incl. flujo de datos), historial y campos de la API
+  test_offline.py       -> 5 pruebas de funcionamiento sin conexión (el tablero y /docs no usan la red)
+  test_robustness.py    -> 29 pruebas de arranque, importador, coherencia del tablero e interfaz en español
 data/
-  lab_dataset.json       -> Fictitious dataset: 31 procedures, 11 views, 31 tables (73 objects)
+  lab_dataset.json      -> Conjunto de datos ficticio: 31 procedimientos, 11 vistas, 31 tablas (73 objetos)
 ```
 
-## SQL Analyzer
+## Analizador de SQL
 
-Uses [sqlglot](https://github.com/tobymao/sqlglot) for AST-based parsing of Snowflake DDL with regex fallback for constructs sqlglot cannot handle (dynamic SQL, `$$` procedure bodies, single-quote `AS '...'` bodies).
+Utiliza [sqlglot](https://github.com/tobymao/sqlglot) para el análisis basado en AST del DDL de Snowflake, con un respaldo mediante expresiones regulares para las construcciones que sqlglot no puede procesar (SQL dinámico, cuerpos de procedimientos con `$$` y cuerpos con comillas simples `AS '...'`).
 
-### Language Detection
+### Detección del lenguaje
 
-Procedures are classified by language:
+Los procedimientos se clasifican según su lenguaje:
 
-| Language | Detection |
+| Lenguaje | Detección |
 |----------|-----------|
-| `javascript` | `LANGUAGE JAVASCRIPT` clause in DDL |
-| `snowflake_scripting` | DECLARE/RESULTSET/LET/EXECUTE IMMEDIATE markers |
-| `sql` | Default when no other language markers found |
+| `javascript` | Cláusula `LANGUAGE JAVASCRIPT` en el DDL |
+| `snowflake_scripting` | Marcadores DECLARE/RESULTSET/LET/EXECUTE IMMEDIATE |
+| `sql` | Valor predeterminado cuando no se encuentran otros marcadores de lenguaje |
 
-JavaScript procedures are resolved statically (`backend/services/js_sql.py`): every value that can reach `sqlText` in `snowflake.createStatement` or `snowflake.execute` is analyzed, whether it is an inline literal, a variable, a concatenation, a ternary, an array element (`[i]`, `for...of`, `.forEach`, `.push`), an object property (`m.sql` reads only the objects `m` can be: the elements of the list it iterates, including `.push`ed ones; if that is not certain, every `sql:` value in the body is used) or a simple string method (`.replace`, `.toUpperCase`, ...). Variables follow JavaScript scoping (functions, parameters, `let`/`const` blocks), and a helper function's parameters take the arguments of every call (`function run(sql) {...}; run("INSERT ...")`, arrows and object methods included). Values only known at runtime become a placeholder; tables touching it are dropped whole, never truncated. A procedure is flagged as dynamic SQL when a statement contains such a placeholder or is assembled at runtime from non-literal parts. If resolution ever fails, the procedure falls back to inline `sqlText` literals.
+Los procedimientos en JavaScript se resuelven de forma estática (`backend/services/js_sql.py`): se analiza cada valor que pueda llegar a `sqlText` en `snowflake.createStatement` o `snowflake.execute`, ya sea un literal en línea, una variable, una concatenación, un operador ternario, un elemento de un arreglo (`[i]`, `for...of`, `.forEach`, `.push`), una propiedad de un objeto (`m.sql` lee únicamente los objetos que `m` puede ser: los elementos de la lista que recorre, incluidos los agregados con `.push`; si no se puede determinar con certeza, se usan todos los valores `sql:` del cuerpo) o un método simple de cadenas (`.replace`, `.toUpperCase`, ...). Las variables siguen el alcance de JavaScript (funciones, parámetros, bloques `let`/`const`), y los parámetros de una función auxiliar reciben los argumentos de cada llamada (`function run(sql) {...}; run("INSERT ...")`, incluidas las funciones flecha y los métodos de objetos). Los valores que solo se conocen en tiempo de ejecución se convierten en un marcador de posición; las tablas que lo involucran se descartan por completo, nunca se truncan. Un procedimiento se marca como SQL dinámico cuando una sentencia contiene dicho marcador o se arma en tiempo de ejecución a partir de partes que no son literales. Si la resolución llegara a fallar, el procedimiento recurre a los literales `sqlText` en línea.
 
-### Object Classification
+### Clasificación de objetos
 
-**Procedures** (7 categories, priority order):
+**Procedimientos** (7 categorías, en orden de prioridad):
 
-| Category | Criteria | Migration Target |
-|----------|----------|------------------|
-| ETL Control | BATCH_ID/JOB_ID refs + scheduler keywords | Airflow metadata |
-| Scheduler | Root entry point + scheduling keywords | Airflow DAG root |
-| Utility | Called by >= 2 others, calls none, does not move data (never both reads and writes tables) | Shared dbt macro |
-| Orchestrator | Calls procedures, no direct SQL | Airflow DAG |
-| Transformation | Pure SQL, no calls | dbt model |
-| Hybrid | Both calls and SQL | Airflow + dbt |
-| Unknown | No classifiable operations | Review |
+| Categoría | Criterios | Destino de migración |
+|-----------|-----------|----------------------|
+| ETL Control (Control ETL) | Referencias a BATCH_ID/JOB_ID + palabras clave de planificación | Metadatos de Airflow |
+| Scheduler (Planificador) | Punto de entrada raíz + palabras clave de planificación | Raíz del DAG de Airflow |
+| Utility (Utilitario) | Es llamado por 2 o más procedimientos, no llama a ninguno y no mueve datos (nunca lee y escribe tablas a la vez) | Macro compartida de dbt |
+| Orchestrator (Orquestador) | Llama a procedimientos, sin SQL directo | DAG de Airflow |
+| Transformation (Transformación) | SQL puro, sin llamadas | Modelo de dbt |
+| Hybrid (Híbrido) | Tiene tanto llamadas como SQL | Airflow + dbt |
+| Unknown (Desconocido) | Sin operaciones clasificables | Revisar |
 
-**Views** (6 categories): Simple View, Join View, Aggregation View, Nested View, Materialized, Unknown
+**Vistas** (6 categorías): Simple View (Vista simple), Join View (Vista de combinación), Aggregation View (Vista de agregación), Nested View (Vista anidada), Materialized (Materializada), Unknown (Desconocido)
 
-**Tables**: Table
+**Tablas**: Table (Tabla)
 
-### Legacy Flag
+### Indicador de objeto heredado
 
-Legacy is tracked as a boolean flag (`is_legacy`) with a reason string, not as an overriding category. This preserves the real structural category while marking objects in DEV/BAK/JUNK schemas. `references_legacy` flags objects that depend on legacy-named objects.
+Lo heredado se registra como un indicador booleano (`is_legacy`) con una cadena que explica el motivo, y no como una categoría que sustituye a las demás. Así se conserva la categoría estructural real y, al mismo tiempo, se marcan los objetos ubicados en los esquemas DEV/BAK/JUNK. `references_legacy` señala los objetos que dependen de objetos con nombres heredados.
 
-Legacy patterns are configurable via `SQLAnalyzer.LEGACY_PATTERNS`.
+Los patrones de objetos heredados son configurables mediante `SQLAnalyzer.LEGACY_PATTERNS`.
 
-### Extraction
+### Extracción
 
-- **Read tables**: FROM/JOIN via AST `exp.Table` traversal
-- **Write tables**: INSERT/UPDATE/DELETE/MERGE/TRUNCATE targets (MERGE counted once)
-- **Calls**: CALL statement resolution against known inventory
-- **View sources**: CREATE VIEW query source tables
-- **Dynamic SQL**: EXECUTE IMMEDIATE detection
+- **Tablas leídas**: FROM/JOIN mediante el recorrido de `exp.Table` en el AST
+- **Tablas escritas**: destinos de INSERT/UPDATE/DELETE/MERGE/TRUNCATE (MERGE se cuenta una sola vez)
+- **Llamadas**: resolución de las sentencias CALL contra el inventario conocido
+- **Fuentes de vistas**: tablas de origen de la consulta de CREATE VIEW
+- **SQL dinámico**: detección de EXECUTE IMMEDIATE
 
-## API Endpoints
+## Endpoints de la API
 
-| Method | Path | Description |
+| Método | Ruta | Descripción |
 |--------|------|-------------|
-| GET | `/api/objects` | List objects (filters: `object_type`, `category`, `status`, `search`) |
-| GET | `/api/objects/{name}` | Object detail with DDL, language, legacy flags |
-| PATCH | `/api/objects/{name}/status` | Update migration status |
-| GET | `/api/objects/{name}/history` | Change log entries for an object |
-| GET | `/api/stats` | Counts by type, category, status |
-| GET | `/api/edges` | Call graph + dependency edges |
-| GET | `/api/clusters` | Orphan objects grouped by target table |
-| GET | `/api/waves` | Migration order waves (topological sort with cycle detection; writers of a table come before its readers) |
-| GET | `/api/sps` | Backward-compatible procedure list |
-| POST | `/api/nodes/{name}/split` | Split hybrid into ORCH + LOGIC virtual nodes |
-| POST | `/api/nodes/{name}/unsplit` | Reverse a split |
-| GET | `/api/nodes/{name}/split-preview` | Preview split result |
-| GET | `/api/virtual-nodes` | List virtual nodes |
+| GET | `/api/objects` | Lista los objetos (filtros: `object_type`, `category`, `status`, `search`) |
+| GET | `/api/objects/{name}` | Detalle del objeto con DDL, lenguaje e indicadores de objeto heredado |
+| PATCH | `/api/objects/{name}/status` | Actualiza el estado de migración |
+| GET | `/api/objects/{name}/history` | Entradas del historial de cambios de un objeto |
+| GET | `/api/stats` | Conteos por tipo, categoría y estado |
+| GET | `/api/edges` | Aristas del grafo: llamadas entre procedimientos, lecturas y escrituras |
+| GET | `/api/clusters` | Objetos huérfanos agrupados por tabla de destino |
+| GET | `/api/waves` | Olas de orden de migración (ordenamiento topológico con detección de ciclos; quienes escriben una tabla van antes de quienes la leen) |
+| GET | `/api/sps` | Lista de procedimientos con compatibilidad hacia atrás |
+| POST | `/api/nodes/{name}/split` | Divide un procedimiento híbrido en nodos virtuales ORCH + LOGIC |
+| POST | `/api/nodes/{name}/unsplit` | Revierte la división |
+| GET | `/api/nodes/{name}/split-preview` | Vista previa del resultado de la división |
+| GET | `/api/virtual-nodes` | Lista los nodos virtuales |
 
-## Dashboard
+## Tablero
 
-Four-tab single-page application:
+Aplicación de una sola página con cuatro pestañas. La interfaz está en español; la API conserva sus valores internos en inglés (categorías y estados) para mantener la compatibilidad.
 
-1. **Full Inventory** — searchable/filterable table with language badges, legacy/dynamic SQL flags, inline status editing, and code viewer modal with split controls and change history
-2. **Migration Order** — topological wave visualization showing which objects can migrate in parallel, with cycle detection. An object lands after what it calls and reads, and after the procedures that write the tables it reads (data flow), so each wave can be validated against data already migrated; a data-flow edge that would close a loop is dropped, so only calls and references can form a reported cycle
-3. **DAG Pipelines** — orchestration chains and orphan table clusters
-4. **Call Graph** — D3.js force-directed graph with zoom/pan/drag, category color-coding, and dependency toggles
+1. **Inventario** — tabla con búsqueda y filtros, con insignias de lenguaje, indicadores de objeto heredado y de SQL dinámico, edición del estado en línea y una ventana con el visor de código que incluye los controles de división y el historial de cambios
+2. **Orden de migración** — visualización topológica por olas que muestra qué objetos pueden migrarse en paralelo, con detección de ciclos. Un objeto queda después de lo que llama y lee, y después de los procedimientos que escriben las tablas que lee (flujo de datos), de modo que cada ola pueda validarse contra datos ya migrados; una arista de flujo de datos que cerraría un ciclo se descarta, por lo que solo las llamadas y las referencias pueden formar un ciclo reportado
+3. **Flujos (DAG)** — cadenas de orquestación y grupos de tablas huérfanas
+4. **Grafo de dependencias** — grafo dirigido por fuerzas de D3.js con zoom, desplazamiento y arrastre, colores por categoría y conmutadores de dependencias
 
-## Corpus Evaluation
+## Evaluación del corpus
 
-Run the analyzer on any dataset without importing to a database:
+Ejecute el analizador sobre cualquier conjunto de datos sin importarlo a una base de datos:
 
 ```bash
 python evaluate_corpus.py                      # uses data/lab_dataset.json
 python evaluate_corpus.py path/to/data.json    # custom dataset
 ```
 
-Prints category distribution, language distribution, parse methods, legacy counts, call graph edges, and root orchestrators.
+Imprime la distribución por categoría, la distribución por lenguaje, los métodos de análisis, los conteos de objetos heredados, las aristas del grafo de dependencias y los orquestadores raíz.
 
-## Testing
+## Pruebas
 
 ```bash
 pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-270 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
+275 pruebas distribuidas en 6 archivos que cubren la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
 
-## Data Import
+## Importación de datos
 
-Accepts two JSON formats:
-- **Multi-object**: `[{name, object_type, ddl, schema_name}, ...]` (recommended)
-- **Legacy SP**: `[{sp_name, ddl, status}, ...]` (backward compatible)
+Acepta dos formatos JSON:
+- **Multiobjeto**: `[{name, object_type, ddl, schema_name}, ...]` (recomendado)
+- **SP heredado**: `[{sp_name, ddl, status}, ...]` (compatible con versiones anteriores)
 
 ```bash
 python import_data.py path/to/data.json
 ```
 
-## Tech Stack
+## Tecnologías utilizadas
 
-- **Backend**: FastAPI, SQLAlchemy, SQLite (PostgreSQL-ready), Pydantic
-- **Analysis**: sqlglot (Snowflake dialect AST parsing)
-- **Frontend**: Jinja2, D3.js v7.9.0, Highlight.js v11.9.0, Swagger UI 5.17.14 (vendored, no CDN)
-- **Testing**: pytest, FastAPI TestClient
+- **Backend**: FastAPI, SQLAlchemy, SQLite (listo para PostgreSQL), Pydantic
+- **Análisis**: sqlglot (análisis AST con el dialecto de Snowflake)
+- **Frontend**: Jinja2, D3.js v7.9.0, Highlight.js v11.9.0, Swagger UI 5.17.14 (incluidos localmente, sin CDN)
+- **Pruebas**: pytest, FastAPI TestClient

@@ -128,6 +128,9 @@ def _clean(ref: str) -> str:
     return ref.split(".")[-1].strip('"').upper()
 
 
+_VN_KIND = {"orchestrator": "orquestador", "logic": "de lógica"}
+
+
 def _virtual_detail(db: Session, name: str) -> Optional[dict]:
     row = db.query(VirtualNode, SourceObject).join(
         SourceObject, VirtualNode.parent_object_id == SourceObject.id
@@ -142,13 +145,13 @@ def _virtual_detail(db: Session, name: str) -> Optional[dict]:
     else:
         body = [l for l in lines if not _is_call_line(l)]
         deps = _json_load(parent.dependencies)
-    header = f"-- Virtual {vn.node_type} node split from {parent.name}\n"
+    header = f"-- Nodo virtual {_VN_KIND.get(vn.node_type, vn.node_type)} dividido de {parent.name}\n"
     return {
         "name": vn.name,
         "object_type": parent.object_type,
         "schema_name": parent.schema_name or "",
         "category": vn.node_type.capitalize() if vn.node_type else "Unknown",
-        "reason": f"Virtual node split from {parent.name}",
+        "reason": f"Nodo virtual dividido de {parent.name}",
         "loc": len([l for l in body if l.strip()]),
         "calls": _json_load(vn.inherited_calls),
         "called_by": 0,
@@ -167,7 +170,8 @@ def _virtual_detail(db: Session, name: str) -> Optional[dict]:
     }
 
 
-@router.get("/objects", response_model=List[ObjectResponse])
+@router.get("/objects", response_model=List[ObjectResponse], summary="Listar objetos",
+            description="Filtros opcionales: object_type, category, status, search (por nombre).")
 async def list_objects(
     object_type: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
@@ -224,7 +228,7 @@ async def list_objects(
 
 # Registered before GET /objects/{name} so the path converter there cannot
 # swallow '/history'. Names may contain '/' (sent URL-encoded as %2F).
-@router.get("/objects/{name:path}/history")
+@router.get("/objects/{name:path}/history", summary="Historial de cambios de un objeto")
 async def get_object_history(name: str, request: Request, db: Session = Depends(get_db)):
     """Return ChangeLog entries for a named object (a virtual node shows its parent's)."""
     # Routing sees the decoded path, so GET /objects/REPORT%2Fhistory (the object
@@ -239,7 +243,7 @@ async def get_object_history(name: str, request: Request, db: Session = Depends(
         vn = db.query(VirtualNode).filter(VirtualNode.name == name).first()
         obj = db.get(SourceObject, vn.parent_object_id) if vn else None
     if not obj:
-        raise HTTPException(status_code=404, detail="Object not found")
+        raise HTTPException(status_code=404, detail="Objeto no encontrado")
 
     logs = (
         db.query(ChangeLog)
@@ -260,28 +264,29 @@ async def get_object_history(name: str, request: Request, db: Session = Depends(
     ]
 
 
-@router.get("/objects/{name:path}", response_model=ObjectDetailResponse)
+@router.get("/objects/{name:path}", response_model=ObjectDetailResponse, summary="Detalle de un objeto (con su DDL)")
 async def get_object(name: str, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
         virtual = _virtual_detail(db, name)
         if virtual:
             return virtual
-        raise HTTPException(status_code=404, detail="Object not found")
+        raise HTTPException(status_code=404, detail="Objeto no encontrado")
     state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
     return _obj_to_dict(obj, state.status if state else "Not Started", include_deps=True)
 
 
-@router.patch("/objects/{name:path}/status")
+@router.patch("/objects/{name:path}/status", summary="Actualizar el estado de migración",
+              description="Estados: Not Started, In Progress, Migrated, Blocked, Deprecated.")
 async def update_status(name: str, update: StatusUpdate, db: Session = Depends(get_db)):
     if update.status not in VALID_STATUSES:
-        raise HTTPException(status_code=422, detail=f"Invalid status '{update.status}'. Must be one of: {', '.join(sorted(VALID_STATUSES))}")
+        raise HTTPException(status_code=422, detail=f"Estado no válido '{update.status}'. Valores permitidos: {', '.join(sorted(VALID_STATUSES))}")
 
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
         if db.query(VirtualNode).filter(VirtualNode.name == name).first():
-            raise HTTPException(status_code=400, detail="Virtual nodes have no status of their own; unsplit to track the original object.")
-        raise HTTPException(status_code=404, detail="Object not found")
+            raise HTTPException(status_code=400, detail="Los nodos virtuales no tienen estado propio; revierta la división para registrar el objeto original.")
+        raise HTTPException(status_code=404, detail="Objeto no encontrado")
 
     state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
     old_status = state.status if state else "Not Started"
@@ -315,7 +320,7 @@ async def update_status(name: str, update: StatusUpdate, db: Session = Depends(g
     return {"success": True, "status": update.status, "changed": changed}
 
 
-@router.get("/stats", response_model=StatsResponse)
+@router.get("/stats", response_model=StatsResponse, summary="Totales por tipo, categoría y estado")
 async def get_stats(db: Session = Depends(get_db)):
     hidden_ids = _hidden_ids(db)
     objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
@@ -347,7 +352,7 @@ async def get_stats(db: Session = Depends(get_db)):
     return {"total": len(objects) + len(vns), "by_type": by_type, "by_category": by_category, "by_status": by_status}
 
 
-@router.get("/edges")
+@router.get("/edges", summary="Aristas del grafo (llamadas, lecturas y escrituras)")
 async def get_edges(db: Session = Depends(get_db)):
     """Call graph edges (procedure→procedure) + dependency edges (view/proc→table/view)."""
     hidden_ids = _hidden_ids(db)
@@ -394,7 +399,7 @@ async def get_edges(db: Session = Depends(get_db)):
     return edges
 
 
-@router.get("/clusters")
+@router.get("/clusters", summary="Objetos sin orquestador agrupados por tabla destino")
 async def get_clusters(db: Session = Depends(get_db)):
     """Orphan objects grouped by primary target table."""
     hidden_ids = _hidden_ids(db)
@@ -472,7 +477,7 @@ def _strongly_connected(nodes, *edge_maps) -> dict:
     return comp
 
 
-@router.get("/waves")
+@router.get("/waves", summary="Olas de migración (orden topológico) y ciclos")
 async def get_migration_waves(db: Session = Depends(get_db)):
     """Topological sort into migration waves using Kahn's algorithm.
     Split objects are replaced by their virtual ORCH/LOGIC nodes."""
@@ -565,7 +570,7 @@ async def get_migration_waves(db: Session = Depends(get_db)):
 
 
 # Keep backward compat — /api/sps redirects to /api/objects?object_type=procedure
-@router.get("/sps", response_model=List[ObjectResponse])
+@router.get("/sps", response_model=List[ObjectResponse], summary="Listar procedimientos (compatibilidad)")
 async def list_sps(
     category: Optional[str] = Query(None),
     status: Optional[str] = Query(None),

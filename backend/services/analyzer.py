@@ -21,6 +21,12 @@ logging.getLogger("sqlglot").setLevel(logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
+
+def _n(count: int, singular: str, plural: str = "") -> str:
+    """'1 operación', '3 operaciones' (Spanish agreement for explanation texts)."""
+    return f"{count} {singular if count == 1 else (plural or singular + 's')}"
+
+
 class SQLAnalyzer:
     """Analyzes Snowflake DDL using sqlglot AST parsing with regex fallback."""
 
@@ -340,9 +346,9 @@ class SQLAnalyzer:
     ]
 
     LEGACY_PATTERNS = [
-        (r'(?<![a-zA-Z0-9])DEV(?![a-zA-Z0-9])', "DEV schema reference"),
-        (r'(?<![a-zA-Z0-9])BAK(?![a-zA-Z0-9])', "BAK schema reference"),
-        (r'(?<![a-zA-Z0-9])JUNK(?![a-zA-Z0-9])', "JUNK schema reference"),
+        (r'(?<![a-zA-Z0-9])DEV(?![a-zA-Z0-9])', "referencia a esquema DEV"),
+        (r'(?<![a-zA-Z0-9])BAK(?![a-zA-Z0-9])', "referencia a esquema BAK"),
+        (r'(?<![a-zA-Z0-9])JUNK(?![a-zA-Z0-9])', "referencia a esquema JUNK"),
     ]
 
     @classmethod
@@ -384,21 +390,21 @@ class SQLAnalyzer:
         is_utility = called_by_count >= 2 and call_count == 0 and not moves_data
 
         if has_control and (has_scheduler_kw or is_root):
-            return "ETL Control", "Manages job state, batch IDs, or scheduling"
+            return "ETL Control", "Gestiona el estado de los procesos, identificadores de lote o la planificación"
         if is_root and has_scheduler_kw:
-            return "Scheduler", f"Entry point (calls {call_count}, not called by others)"
+            return "Scheduler", f"Punto de entrada (llama a {_n(call_count, 'procedimiento')}, nadie lo llama)"
         if is_utility:
-            return "Utility", f"Helper (called by {called_by_count} others)"
+            return "Utility", f"Auxiliar (lo llaman {_n(called_by_count, 'procedimiento')})"
         if call_count > 0 and sql_ops == 0:
-            return "Orchestrator", f"Calls {call_count} procedures with no direct SQL"
+            return "Orchestrator", f"Llama a {_n(call_count, 'procedimiento')} sin SQL propio"
         if call_count == 0 and sql_ops > 0:
-            return "Transformation", f"Pure SQL ({sql_ops} operations, dbt candidate)"
+            return "Transformation", f"Solo SQL ({_n(sql_ops, 'operación', 'operaciones')}, candidato a dbt)"
         if call_count > 0 and sql_ops > 0:
             ratio = sql_ops / (call_count + sql_ops)
             if ratio > 0.7:
-                return "Hybrid", f"Mostly transformation ({sql_ops} SQL) but calls {call_count}"
-            return "Hybrid", f"Mostly orchestration ({call_count} calls) with {sql_ops} SQL"
-        return "Unknown", "Could not determine category"
+                return "Hybrid", f"Principalmente transformación ({_n(sql_ops, 'operación', 'operaciones')} SQL), pero llama a {_n(call_count, 'procedimiento')}"
+            return "Hybrid", f"Principalmente orquestación ({_n(call_count, 'llamada')}) con {_n(sql_ops, 'operación', 'operaciones')} SQL"
+        return "Unknown", "No se pudo determinar la categoría"
 
     @classmethod
     def classify_view(cls, name: str, ddl: str, dep_count: int) -> Tuple[str, str]:
@@ -406,12 +412,12 @@ class SQLAnalyzer:
         is_mat = bool(re.search(r'\bMATERIALIZED\b', ddl, re.IGNORECASE))
 
         if is_mat:
-            return "Materialized", "Materialized view"
+            return "Materialized", "Vista materializada"
 
         stmts = cls._safe_parse(ddl)
         create = next((s for s in stmts if s and isinstance(s, exp.Create)), None)
         if not create or not create.expression:
-            return "Unknown", "Could not parse view definition"
+            return "Unknown", "No se pudo analizar la definición de la vista"
 
         query = create.expression
         has_join = bool(query.find(exp.Join))
@@ -420,19 +426,19 @@ class SQLAnalyzer:
         has_cte = bool(query.find(exp.CTE))
 
         if has_subquery or has_cte:
-            return "Nested View", f"Contains subqueries or CTEs ({dep_count} dependencies)"
+            return "Nested View", f"Contiene subconsultas o CTE ({_n(dep_count, 'dependencia')})"
         if has_join and has_agg:
-            return "Aggregation View", f"Joins + aggregations ({dep_count} dependencies)"
+            return "Aggregation View", f"Combinaciones y agregaciones ({_n(dep_count, 'dependencia')})"
         if has_join:
-            return "Join View", f"Multi-table join ({dep_count} dependencies)"
+            return "Join View", f"Combinación de varias tablas ({_n(dep_count, 'dependencia')})"
         if has_agg:
-            return "Aggregation View", f"Aggregation over {dep_count} source(s)"
-        return "Simple View", f"Direct select ({dep_count} dependencies)"
+            return "Aggregation View", f"Agregación sobre {_n(dep_count, 'fuente')}"
+        return "Simple View", f"Selección directa ({_n(dep_count, 'dependencia')})"
 
     @classmethod
     def classify_table(cls, name: str, ddl: str) -> Tuple[str, str]:
         """Classify a table as a dependency node — always 'Table'."""
-        return "Table", "Data table (dependency node)"
+        return "Table", "Tabla de datos (nodo de dependencia)"
 
     # -------------------------------------------------------------------
     # Full analysis entry points
