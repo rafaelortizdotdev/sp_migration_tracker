@@ -56,7 +56,7 @@ Procedures are classified by language:
 | `snowflake_scripting` | DECLARE/RESULTSET/LET/EXECUTE IMMEDIATE markers |
 | `sql` | Default when no other language markers found |
 
-JavaScript procedures use a dedicated tokenizer that extracts SQL from `snowflake.createStatement({sqlText: ...})` patterns. When `sqlText` receives a variable, every string assigned to it (`var`/`let`/`const`, `=`, `+=`, `+` concatenation, any quote style) is analyzed; runtime parts (`${...}`, non-literal operands) become a placeholder, tables touching a placeholder are dropped, and only then is the procedure flagged as dynamic SQL.
+JavaScript procedures use a dedicated tokenizer that extracts SQL from `snowflake.createStatement({sqlText: ...})` patterns. When `sqlText` receives a variable, every string assigned to it (`var`/`let`/`const`, `=`, `+=`, `q = q + ...`, `+` concatenation, any quote style, decoded escapes, quoted `"sqlText"` keys and the `{sqlText}` shorthand) is analyzed; runtime parts (`${...}`, non-literal operands) become a placeholder, tables touching a placeholder are dropped, and only then is the procedure flagged as dynamic SQL.
 
 ### Object Classification
 
@@ -135,7 +135,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-207 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
+216 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
 
 ## Data Import
 

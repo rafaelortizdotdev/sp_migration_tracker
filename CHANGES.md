@@ -6,7 +6,9 @@
 - Runtime parts (`${...}`, non-literal operands, unresolvable expressions) become a placeholder; any table touching it is dropped whole, never truncated; `has_dynamic_sql` is set only when a statement really contains one
 - SQL and `CALL`s inside JS comments are ignored
 - Inline `sqlText: "..."` path unchanged; sample-dataset results unchanged (73/73 identical)
-- Tests: 207 total
+- Hardening: `q = q + ...` is an append; `\xHH`, `\uHHHH`, `\u{...}` escapes and line continuations are decoded; quoted `"sqlText"` keys, the `{sqlText}` shorthand and parenthesized concatenations are resolved; an unterminated string is never trusted
+- Hardening: a resolver failure is logged and the procedure keeps its previous analysis instead of breaking the import; chained assignments (`a = b = ...`) scan linearly (20,000-deep chain: 39 s to 0.3 s); bodies over 2 MB are flagged dynamic without resolution
+- Tests: 216 total
 
 ## Pre-defense deep test, round 3
 

@@ -1122,3 +1122,59 @@ class TestJsVariableSql:
         ddl = _js("snowflake.execute({sqlText: buildSql(REPORT_NAME)});")
         assert _shape(ddl) == ([], [], [], True)
         assert SQLAnalyzer.analyze_procedure("SP_X", ddl, ["SP_X"])["parse_method"] == "js_tokenizer"
+
+
+class TestJsVariableSqlRobustness:
+
+    def test_self_concatenation_is_append(self):
+        ddl = _js('var q = "INSERT INTO DW.T9 ";\nq = q + "SELECT * FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_escapes_and_line_continuation_are_decoded(self):
+        ddl = _js('var q = "INSERT INTO DW.\\x54\\u0039 \\\nSELECT * FROM DW.T\\u{38}";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_quoted_sqltext_key(self):
+        ddl = _js('var q = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\nsnowflake.execute({"sqlText": q});\n'
+                  "snowflake.execute({'sqlText': 'DELETE FROM DW.T7'});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T7", "DW.T9"], [], False)
+
+    def test_shorthand_property(self):
+        ddl = _js("const sqlText = `INSERT INTO DW.T9 SELECT * FROM DW.T8`;\n"
+                  "snowflake.execute({sqlText, binds: [1]});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_parenthesized_concatenation(self):
+        ddl = _js('var q = ("INSERT INTO DW.T9 " + ("SELECT * " + "FROM DW.T8"));\n'
+                  "var f = x => x;\nsnowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_unterminated_string_is_not_trusted(self):
+        ddl = _js('var q = "INSERT INTO DW.T9\nsnowflake.execute({sqlText: q});')
+        assert _shape(ddl) == ([], [], [], True)
+
+    def test_sqltext_inside_a_string_is_not_a_statement(self):
+        ddl = _js('var help = "usage: {sqlText: q}";\nvar q = "SELECT 1 FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], [], [], False)
+
+    def test_resolver_failure_falls_back_to_previous_behaviour(self, monkeypatch, caplog):
+        def boom(cls, body):
+            raise RecursionError("too deep")
+        monkeypatch.setattr(SQLAnalyzer, "_js_variable_sql", classmethod(boom))
+        ddl = _js('var s = snowflake.createStatement({sqlText: "INSERT INTO DW.T1 SELECT * FROM DW.T0"});\n'
+                  'var q = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\nsnowflake.execute({sqlText: q});')
+        assert _shape(ddl) == (["DW.T0"], ["DW.T1"], [], True)
+        assert "JS variable resolution failed for SP_X" in caplog.text
+
+    def test_pathological_bodies_finish_quickly(self):
+        import time
+        bodies = ["a=" * 20000 + '"x";',
+                  "var q = " + "`${" * 3000 + "}`" * 3000 + ";\nsnowflake.execute({sqlText: q});",
+                  'var q = "' + "x" * 200000 + '";\nsnowflake.execute({sqlText: q});']
+        for body in bodies:
+            start = time.time()
+            SQLAnalyzer.analyze_procedure("SP_X", _js(body), ["SP_X"])
+            assert time.time() - start < 10

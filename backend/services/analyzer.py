@@ -16,6 +16,7 @@ DIALECT = "snowflake"
 # Unsupported statements (CALL, EXECUTE IMMEDIATE) are expected and handled by the
 # regex fallback; keep sqlglot's per-statement warnings off the console.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
+logger = logging.getLogger(__name__)
 
 
 class SQLAnalyzer:
@@ -99,25 +100,41 @@ class SQLAnalyzer:
     _JS_PH = "__JSVAR__"
     _JS_IDENT = r"[A-Za-z_$][\w$]*"
     _JS_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+    _JS_HEX_ESCAPE = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,6})\}")
+    _JS_WS = re.compile(r"\s*")
+    _JS_MAX_BODY = 2_000_000  # characters; larger bodies are not resolved (flagged dynamic)
 
     @classmethod
-    def _js_read_string(cls, s: str, i: int) -> Tuple[str, int]:
+    def _js_read_string(cls, s: str, i: int) -> Tuple[str, int, bool]:
         """Read the JS string literal starting at s[i] (a quote or backtick).
-        Returns (value, index after the closing quote). In template literals each
-        ${...} becomes the placeholder."""
-        q, out, i = s[i], [], i + 1
-        while i < len(s):
+        Returns (value, index after the literal, whether it was closed). Escapes are decoded; in
+        template literals each ${...} becomes the placeholder. A '...' or "..."
+        string cannot span lines, so an unterminated one stops at the newline."""
+        q, out, i, n = s[i], [], i + 1, len(s)
+        while i < n:
             c = s[i]
-            if c == "\\" and i + 1 < len(s):
-                out.append(cls._JS_ESCAPES.get(s[i + 1], s[i + 1]))
-                i += 2
+            if c == "\\" and i + 1 < n:
+                hx = cls._JS_HEX_ESCAPE.match(s, i + 1)
+                if hx:
+                    code = int(next(g for g in hx.groups() if g), 16)
+                    out.append(chr(code) if code <= 0x10FFFF else "")
+                    i = hx.end()
+                elif s[i + 1] == "\n":
+                    i += 2  # line continuation
+                elif s.startswith("\r\n", i + 1):
+                    i += 3
+                else:
+                    out.append(cls._JS_ESCAPES.get(s[i + 1], s[i + 1]))
+                    i += 2
             elif c == q:
-                return "".join(out), i + 1
+                return "".join(out), i + 1, True
+            elif c == "\n" and q != "`":
+                return "".join(out), i, False
             elif q == "`" and s.startswith("${", i):
                 depth, i = 1, i + 2
-                while i < len(s) and depth:
+                while i < n and depth:
                     if s[i] in "\"'`":
-                        _, i = cls._js_read_string(s, i)
+                        _, i, _ = cls._js_read_string(s, i)
                         continue
                     depth += {"{": 1, "}": -1}.get(s[i], 0)
                     i += 1
@@ -125,7 +142,7 @@ class SQLAnalyzer:
             else:
                 out.append(c)
                 i += 1
-        return "".join(out), i
+        return "".join(out), n, False
 
     @classmethod
     def _js_mask_strings(cls, s: str) -> str:
@@ -134,31 +151,27 @@ class SQLAnalyzer:
         out, i = list(s), 0
         while i < len(s):
             if s[i] in "\"'`":
-                _, end = cls._js_read_string(s, i)
+                _, end, _ = cls._js_read_string(s, i)
                 for k in range(i + 1, max(i + 1, end - 1)):
                     if out[k] != "\n":
                         out[k] = " "
-                i = end
+                i = max(end, i + 1)
             else:
                 i += 1
         return "".join(out)
 
     @classmethod
-    def _js_eval_expr(cls, s: str, i: int) -> str:
-        """Evaluate the JS expression starting at s[i] as a string: split on
-        top-level '+', keep string literals, replace every other operand with the
-        placeholder. Stops at a top-level ';', ',', closing bracket, or a newline
-        that does not continue the expression."""
+    def _js_operands(cls, s: str, i: int) -> Tuple[List[str], int]:
+        """Split the JS expression starting at s[i] on top-level '+'. Stops at a
+        top-level ';' or ',', an unmatched closing bracket, or a newline that does
+        not continue the expression, or a nested assignment. Returns (raw operands, end index)."""
         operands: List[str] = []
-        start, depth = i, 0
-
-        def close(end: int):
-            operands.append(s[start:end].strip())
-
-        while i < len(s):
+        start, depth, has_code, n = i, 0, False, len(s)
+        while i < n:
             c = s[i]
             if c in "\"'`":
-                _, i = cls._js_read_string(s, i)
+                _, i, _ = cls._js_read_string(s, i)
+                has_code = True
                 continue
             if c in "([{":
                 depth += 1
@@ -169,40 +182,64 @@ class SQLAnalyzer:
             elif depth == 0:
                 if c in ";,":
                     break
+                if c == "=" and s[i + 1:i + 2] not in ("=", ">") and s[i - 1:i] not in tuple("=!<>+-*/%&|^?"):
+                    break  # a = b = ...: the right-hand side belongs to b
                 if c == "+" and s[i + 1:i + 2] not in ("+", "=") and s[i - 1:i] != "+":
-                    close(i)
-                    start = i + 1
-                elif c == "\n":
-                    before = s[start:i].strip()
-                    after = s[i:].lstrip()
-                    if before and not after.startswith(("+", ".", "?", ":")):
+                    operands.append(s[start:i].strip())
+                    start, has_code = i + 1, False
+                    i += 1
+                    continue
+                if c == "\n" and has_code:
+                    j = cls._JS_WS.match(s, i).end()
+                    if s[j:j + 1] not in ("+", ".", "?", ":"):
                         break
+            if not c.isspace():
+                has_code = True
             i += 1
-        close(i)
+        operands.append(s[start:i].strip())
+        return operands, i
 
+    @classmethod
+    def _js_join(cls, operands: List[str]) -> str:
+        """Concatenate operands: string literals give their value, a fully
+        parenthesized sub-expression is evaluated, anything else is the placeholder."""
         parts = []
         for op in operands:
             if op and op[0] in "\"'`":
-                value, end = cls._js_read_string(op, 0)
-                if end == len(op):
+                value, end, closed = cls._js_read_string(op, 0)
+                if closed and end == len(op):
                     parts.append(value)
+                    continue
+            if op.startswith("(") and op.endswith(")"):
+                inner, end = cls._js_operands(op, 1)
+                if end == len(op) - 1:
+                    parts.append(cls._js_join(inner))
                     continue
             parts.append(cls._JS_PH)
         return "".join(parts)
 
     @classmethod
+    def _js_eval_expr(cls, s: str, i: int) -> str:
+        return cls._js_join(cls._js_operands(s, i)[0])
+
+    @classmethod
     def _js_variable_sql(cls, body: str) -> List[str]:
-        """SQL passed to sqlText as anything other than a string literal (the
-        literal case is _extract_js_sql_strings). A variable resolves to every
-        value assigned to it (var/let/const, plain '=' and '+='); anything that
+        """SQL passed to sqlText as anything other than an inline string literal
+        (that case is _extract_js_sql_strings). A variable resolves to every value
+        assigned to it (var/let/const, '=', '+=', and 'q = q + ...'); anything that
         cannot be resolved becomes a placeholder. `body` must be free of JS comments."""
+        if len(body) > cls._JS_MAX_BODY:
+            return [cls._JS_PH] if re.search(r"sqlText", body) else []
         masked = cls._js_mask_strings(body)
 
         values: Dict[str, List[str]] = {}
-        assign = re.compile(rf"(?<![\w$.])(?:(?:var|let|const)\s+)?({cls._JS_IDENT})\s*(\+?=)(?!=)")
+        assign = re.compile(rf"(?<![\w$.])(?:(?:var|let|const)\s+)?({cls._JS_IDENT})\s*(\+?=)(?![=>])")
         for m in assign.finditer(masked):
             name, op = m.group(1), m.group(2)
-            value = cls._js_eval_expr(body, m.end())
+            operands, _ = cls._js_operands(body, m.end())
+            if op == "=" and len(operands) > 1 and operands[0] == name:
+                op, operands = "+=", operands[1:]  # q = q + "..." is q += "..."
+            value = cls._js_join(operands)
             history = values.setdefault(name, [])
             if op == "+=":
                 if history:
@@ -212,15 +249,26 @@ class SQLAnalyzer:
             else:
                 history.append(value)
 
+        def resolve(ident: str) -> List[str]:
+            return list(values.get(ident) or [cls._JS_PH])
+
         sqls: List[str] = []
-        for m in re.finditer(r"\bsqlText\s*:\s*", masked):
-            if body[m.end():m.end() + 1] in ("\"", "'", "`"):
+        # sqlText: <value>, also with a quoted key ("sqlText": / 'sqlText':)
+        key = re.compile(r"(?<![\w$])(([\"']?)sqlText\2)\s*:\s*")
+        for m in key.finditer(body):
+            if masked[m.start()] != body[m.start()]:
+                continue  # inside a string literal
+            quoted = bool(m.group(2))
+            if not quoted and body[m.end():m.end() + 1] in ("\"", "'", "`"):
                 continue  # inline literal: handled by _extract_js_sql_strings
             ident = re.match(rf"({cls._JS_IDENT})\s*(?=[,}}])", masked[m.end():])
-            if ident and values.get(ident.group(1)):
-                sqls.extend(values[ident.group(1)])
+            if ident:
+                sqls.extend(resolve(ident.group(1)))
             else:
                 sqls.append(cls._js_eval_expr(body, m.end()))
+        # ES2015 shorthand: {sqlText} or {sqlText, binds: [...]}
+        for _ in re.finditer(r"[{,]\s*sqlText\s*(?=[,}])", masked):
+            sqls.extend(resolve("sqlText"))
         return sqls
 
     @classmethod
@@ -571,15 +619,29 @@ class SQLAnalyzer:
                 read_tables = cls._regex_extract_dependencies(effective_sql)
                 parse_method = "regex"
 
-            # SQL passed to sqlText through a variable or expression
-            for var_sql in cls._js_variable_sql(cls._strip_js_comments(body_raw)):
-                v_reads, v_writes, used_regex = cls._js_variable_tables(var_sql)
-                read_tables |= v_reads
-                write_tables |= v_writes
-                if used_regex:
-                    parse_method = "regex"
-                if cls._JS_PH in cls._strip_comments(var_sql):
+            # SQL passed to sqlText through a variable or expression. Results are
+            # merged only if resolution succeeds; on any failure the procedure keeps
+            # its inline-literal analysis and is flagged dynamic, as before.
+            try:
+                v_reads_all: Set[str] = set()
+                v_writes_all: Set[str] = set()
+                v_regex = v_dynamic = False
+                for var_sql in cls._js_variable_sql(cls._strip_js_comments(body_raw)):
+                    v_reads, v_writes, used_regex = cls._js_variable_tables(var_sql)
+                    v_reads_all |= v_reads
+                    v_writes_all |= v_writes
+                    v_regex = v_regex or used_regex
+                    v_dynamic = v_dynamic or cls._JS_PH in cls._strip_comments(var_sql)
+            except Exception:  # never let one odd procedure break an import
+                logger.warning("JS variable resolution failed for %s", name, exc_info=True)
+                if re.search(r'sqlText\s*:\s*[a-zA-Z_]', body_clean):
                     has_dynamic_sql = True
+            else:
+                read_tables |= v_reads_all
+                write_tables |= v_writes_all
+                if v_regex:
+                    parse_method = "regex"
+                has_dynamic_sql = has_dynamic_sql or v_dynamic
 
             target_tables = sorted(write_tables)
             dependencies = sorted(read_tables - write_tables)
