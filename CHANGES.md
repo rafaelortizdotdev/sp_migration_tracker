@@ -1,5 +1,13 @@
 # Changelog
 
+## JS: SQL held in variables
+
+- `sqlText: q` now resolves `q` to every string assigned to it (`var`/`let`/`const`, reassignment, `+=`, `+` concatenation; double, single and backtick quotes); `snowflake.createStatement` and `snowflake.execute` alike
+- Runtime parts (`${...}`, non-literal operands, unresolvable expressions) become a placeholder; any table touching it is dropped whole, never truncated; `has_dynamic_sql` is set only when a statement really contains one
+- SQL and `CALL`s inside JS comments are ignored
+- Inline `sqlText: "..."` path unchanged; sample-dataset results unchanged (73/73 identical)
+- Tests: 207 total
+
 ## Pre-defense deep test, round 3
 
 - Analyzer: comment stripping is string-aware (SQL `'a--b'`, `'/*'` and JS `"http://..."` no longer delete real code); sample-dataset results unchanged

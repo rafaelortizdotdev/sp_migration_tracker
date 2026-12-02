@@ -1043,3 +1043,82 @@ class TestReviewFindings:
                "s.execute(); // done\nreturn u;\n$$;")
         r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T"])
         assert r["target_tables"] == ["DW.T1"]
+
+
+# ---------------------------------------------------------------------------
+# JavaScript: SQL held in a variable and passed to sqlText
+
+def _js(body, name="SP_X"):
+    return (f"CREATE OR REPLACE PROCEDURE DW.{name}()\nRETURNS STRING\nLANGUAGE JAVASCRIPT\n"
+            f"EXECUTE AS CALLER\nAS $$\n{body}\nreturn 'x';\n$$;")
+
+
+def _shape(ddl, names=("SP_X", "SP_CHILD", "SP_OLD")):
+    r = SQLAnalyzer.analyze_procedure("SP_X", ddl, list(names))
+    return r["dependencies"], r["target_tables"], r["calls"], r["has_dynamic_sql"]
+
+
+class TestJsVariableSql:
+
+    def test_plain_variable(self):
+        ddl = _js('var q = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\n'
+                  'var s = snowflake.createStatement({sqlText: q}); s.execute();')
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_backtick_variable(self):
+        ddl = _js("const q = `INSERT INTO DW.T9\n  SELECT id\n  FROM DW.T8`;\n"
+                  "snowflake.createStatement({sqlText: q}).execute();")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_backtick_interpolated_table_is_dropped(self):
+        ddl = _js("let q = `INSERT INTO DW.${tgt} SELECT * FROM DW.T8 WHERE d = '${day}'`;\n"
+                  "snowflake.createStatement({sqlText: q}).execute();")
+        assert _shape(ddl) == (["DW.T8"], [], [], True)
+
+    def test_plus_equals(self):
+        ddl = _js("var q = 'INSERT INTO DW.T9 ';\nq += 'SELECT * FROM DW.T8 ';\n"
+                  "q += \"WHERE x > 0\";\n"
+                  "var s = snowflake.createStatement({sqlText: q}); s.execute();")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_runtime_suffix_never_truncates_name(self):
+        ddl = _js('var q = "INSERT INTO DW.AUDIT_" + suffix + " SELECT * FROM DW.T8";\n'
+                  "var s = snowflake.createStatement({sqlText: q}); s.execute();")
+        reads, writes, calls, dynamic = _shape(ddl)
+        assert (reads, writes, calls, dynamic) == (["DW.T8"], [], [], True)
+        assert not any(t.startswith("DW.AUDIT") for t in reads + writes)
+
+    def test_snowflake_execute_form(self):
+        ddl = _js('var q = "DELETE FROM DW.T9 WHERE id IN (SELECT id FROM DW.T8)";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_call_in_variable(self):
+        ddl = _js('var c = "CALL DW.SP_CHILD()";\nsnowflake.execute({sqlText: c});')
+        assert _shape(ddl) == ([], [], ["SP_CHILD"], False)
+
+    def test_reassigned_variable_analyzes_every_value(self):
+        ddl = _js('var q = "INSERT INTO DW.T1 SELECT * FROM DW.T0";\n'
+                  "snowflake.execute({sqlText: q});\n"
+                  'q = "TRUNCATE TABLE DW.T2";\n'
+                  "snowflake.execute({sqlText: q});")
+        assert _shape(ddl) == (["DW.T0"], ["DW.T1", "DW.T2"], [], False)
+
+    def test_non_sql_literal_is_ignored(self):
+        ddl = _js('var msg = "INSERT INTO DW.NOT_A_TABLE failed, see FROM DW.ALSO_NOT";\n'
+                  'var q = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: q});\nif (!ok) { return msg; }")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_commented_sql_is_ignored(self):
+        ddl = _js('// var q = "INSERT INTO DW.T_OLD SELECT * FROM DW.T_OLDSRC";\n'
+                  '/* q = "DELETE FROM DW.T_GONE";\n'
+                  '   snowflake.execute({sqlText: "CALL DW.SP_OLD()"}); */\n'
+                  'var q = "INSERT INTO DW.T9 SELECT * FROM DW.T8";\n'
+                  "snowflake.execute({sqlText: q}); // q = \"DELETE FROM DW.T_LATE\"")
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_unresolvable_value_is_dynamic_without_tables(self):
+        ddl = _js("snowflake.execute({sqlText: buildSql(REPORT_NAME)});")
+        assert _shape(ddl) == ([], [], [], True)
+        assert SQLAnalyzer.analyze_procedure("SP_X", ddl, ["SP_X"])["parse_method"] == "js_tokenizer"
