@@ -426,6 +426,52 @@ async def get_clusters(db: Session = Depends(get_db)):
     return clusters
 
 
+def _strongly_connected(nodes, *edge_maps) -> dict:
+    """Map each node to its strongly connected component id (iterative Tarjan)
+    over the union of the given {source: {targets}} edge maps."""
+    succ = defaultdict(set)
+    for edges in edge_maps:
+        for a, bs in edges.items():
+            succ[a] |= bs
+    index, low, comp, on_stack, stack = {}, {}, {}, set(), []
+    counter = 0
+    for root in sorted(nodes):
+        if root in index:
+            continue
+        work = [(root, iter(sorted(succ[root])))]
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        while work:
+            node, it = work[-1]
+            advanced = False
+            for nxt in it:
+                if nxt not in index:
+                    index[nxt] = low[nxt] = counter
+                    counter += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    work.append((nxt, iter(sorted(succ[nxt]))))
+                    advanced = True
+                    break
+                if nxt in on_stack:
+                    low[node] = min(low[node], index[nxt])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == index[node]:
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    comp[member] = node
+                    if member == node:
+                        break
+    return comp
+
+
 @router.get("/waves")
 async def get_migration_waves(db: Session = Depends(get_db)):
     """Topological sort into migration waves using Kahn's algorithm.
@@ -438,29 +484,56 @@ async def get_migration_waves(db: Session = Depends(get_db)):
     info = {
         o.name: {"object_type": o.object_type, "category": o.category,
                  "migration_status": statuses.get(o.id, "Not Started"),
-                 "refs": _json_load(o.calls) + _json_load(o.target_tables) + _json_load(o.dependencies)}
+                 "refs": _json_load(o.calls) + _json_load(o.target_tables) + _json_load(o.dependencies),
+                 "writes": _json_load(o.target_tables) if o.object_type == "procedure" else [],
+                 "reads": _json_load(o.dependencies)}
         for o in objects
     }
     for vn, parent in vns:
         refs = _json_load(vn.inherited_calls) + _json_load(vn.inherited_tables)
-        if vn.node_type != "orchestrator":
-            refs += _json_load(parent.dependencies)
+        reads = _json_load(parent.dependencies) if vn.node_type != "orchestrator" else []
         info[vn.name] = {"object_type": parent.object_type,
                          "category": vn.node_type.capitalize() if vn.node_type else "Unknown",
-                         "migration_status": "Not Started", "refs": refs}
+                         "migration_status": "Not Started", "refs": refs + reads,
+                         "writes": _json_load(vn.inherited_tables), "reads": reads}
 
     name_map = {**_split_redirects(vns), **{n.upper(): n for n in info}}
     all_names = set(info)
 
-    adj: dict = defaultdict(set)
-    in_degree: dict = {n: 0 for n in all_names}
-
+    # Hard edges: an object comes after everything it calls or references.
+    hard: dict = defaultdict(set)   # prerequisite -> dependents
     for src, meta in info.items():
         for ref in meta["refs"]:
             tgt = name_map.get(_clean(ref))
-            if tgt and tgt != src and src not in adj[tgt]:
-                adj[tgt].add(src)
-                in_degree[src] += 1
+            if tgt and tgt != src:
+                hard[tgt].add(src)
+
+    # Soft (data-flow) edges: whoever writes a table comes before whoever reads
+    # it, so a reader can be validated against migrated data. A soft edge that
+    # would close a cycle is dropped; only hard edges can make a real cycle.
+    writers: dict = defaultdict(set)
+    for name, meta in info.items():
+        for t in meta["writes"]:
+            writers[_clean(t)].add(name)
+    soft: dict = defaultdict(set)
+    for reader, meta in info.items():
+        for t in meta["reads"]:
+            for writer in writers.get(_clean(t), ()):
+                if writer != reader and reader not in hard[writer]:
+                    soft[writer].add(reader)
+    if soft:
+        component = _strongly_connected(all_names, hard, soft)
+        for writer in list(soft):
+            soft[writer] = {r for r in soft[writer] if component[r] != component[writer]}
+
+    adj: dict = defaultdict(set)
+    in_degree: dict = {n: 0 for n in all_names}
+    for edges in (hard, soft):
+        for tgt, dependents in edges.items():
+            for src in dependents:
+                if src not in adj[tgt]:
+                    adj[tgt].add(src)
+                    in_degree[src] += 1
 
     queue = deque(n for n in all_names if in_degree[n] == 0)
     waves = []
@@ -482,7 +555,8 @@ async def get_migration_waves(db: Session = Depends(get_db)):
 
     wave_data = [
         {"wave": i, "objects": [
-            {"name": n, **{k: v for k, v in info[n].items() if k != "refs"}} for n in wave
+            {"name": n, **{k: v for k, v in info[n].items() if k not in ("refs", "writes", "reads")}}
+            for n in wave
         ]}
         for i, wave in enumerate(waves)
     ]

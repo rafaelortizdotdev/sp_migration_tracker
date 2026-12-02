@@ -1,5 +1,10 @@
 # Changelog
 
+## Final round: data flow, Utility rule, JS objects
+
+- Waves follow data flow: a procedure that writes a table now migrates before every object that reads it (previously a view and the loader that fills its table could share a wave). Calls and references stay hard ordering; a data-flow edge that would close a loop is dropped instead of creating a cycle, and a call always wins over data flow
+- Sample dataset: waves 31/30/6/3/3 become 31/13/9/4/10/3/3; stats, categories, edges and dynamic flags unchanged
+
 ## Round 5: cross-browser, API docs, adversarial pass
 
 - Status: saving the status an object already has no longer writes a "Migrated → Migrated" history entry (the response says `"changed": false`)

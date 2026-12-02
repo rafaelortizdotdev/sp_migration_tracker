@@ -101,7 +101,7 @@ Legacy patterns are configurable via `SQLAnalyzer.LEGACY_PATTERNS`.
 | GET | `/api/stats` | Counts by type, category, status |
 | GET | `/api/edges` | Call graph + dependency edges |
 | GET | `/api/clusters` | Orphan objects grouped by target table |
-| GET | `/api/waves` | Migration order waves (topological sort with cycle detection) |
+| GET | `/api/waves` | Migration order waves (topological sort with cycle detection; writers of a table come before its readers) |
 | GET | `/api/sps` | Backward-compatible procedure list |
 | POST | `/api/nodes/{name}/split` | Split hybrid into ORCH + LOGIC virtual nodes |
 | POST | `/api/nodes/{name}/unsplit` | Reverse a split |
@@ -113,7 +113,7 @@ Legacy patterns are configurable via `SQLAnalyzer.LEGACY_PATTERNS`.
 Four-tab single-page application:
 
 1. **Full Inventory** — searchable/filterable table with language badges, legacy/dynamic SQL flags, inline status editing, and code viewer modal with split controls and change history
-2. **Migration Order** — topological wave visualization showing which objects can migrate in parallel, with cycle detection
+2. **Migration Order** — topological wave visualization showing which objects can migrate in parallel, with cycle detection. An object lands after what it calls and reads, and after the procedures that write the tables it reads (data flow), so each wave can be validated against data already migrated; a data-flow edge that would close a loop is dropped, so only calls and references can form a reported cycle
 3. **DAG Pipelines** — orchestration chains and orphan table clusters
 4. **Call Graph** — D3.js force-directed graph with zoom/pan/drag, category color-coding, and dependency toggles
 

@@ -213,6 +213,98 @@ class TestMigrationWaves:
         assert wave_map["V_SALES"] > wave_map["FACT_SALES"]
 
 
+def _add_objects(*specs):
+    """specs: (name, object_type, calls, writes, reads)"""
+    db = TestSession()
+    objs = []
+    for i, (name, kind, calls, writes, reads) in enumerate(specs):
+        import json as _json
+        o = SourceObject(
+            name=name, object_type=kind, schema_name="DW", category="Transformation",
+            reason="test", loc=1, calls=_json.dumps(calls), called_by=0,
+            target_tables=_json.dumps(writes), dependencies=_json.dumps(reads),
+            source_hash=f"df{i}",
+        )
+        db.add(o)
+        objs.append(o)
+    db.flush()
+    for o in objs:
+        db.add(MigrationState(source_object_id=o.id, status="Not Started"))
+    db.commit()
+    db.close()
+
+
+def _wave_map(data):
+    return {o["name"]: w["wave"] for w in data["waves"] for o in w["objects"]}
+
+
+class TestDataFlowWaves:
+    """Whoever writes a table migrates before whoever reads it."""
+
+    def test_reader_after_the_procedure_that_writes_its_table(self):
+        _add_objects(("V_SALES", "view", [], [], ["DW.FACT_SALES"]))
+        data = client.get("/api/waves").json()
+        waves = _wave_map(data)
+        assert waves["V_SALES"] > waves["SP_LOAD_SALES"] > waves["FACT_SALES"]
+        assert data["cycles"] == []
+
+    def test_procedure_reading_another_ones_output_comes_after_it(self):
+        _add_objects(("SP_REPORT", "procedure", [], ["DW.RPT"], ["FACT_SALES"]))
+        waves = _wave_map(client.get("/api/waves").json())
+        assert waves["SP_REPORT"] > waves["SP_LOAD_SALES"]
+
+    def test_unqualified_and_qualified_names_match(self):
+        _add_objects(("V_PLAIN", "view", [], [], ["fact_sales"]))
+        waves = _wave_map(client.get("/api/waves").json())
+        assert waves["V_PLAIN"] > waves["SP_LOAD_SALES"]
+
+    def test_view_target_is_not_a_write(self):
+        # a view's target_tables never makes it a writer
+        _add_objects(("V_A", "view", [], ["DW.T_VIEWOUT"], []),
+                     ("V_B", "view", [], [], ["DW.T_VIEWOUT"]))
+        data = client.get("/api/waves").json()
+        assert data["cycles"] == []
+        assert "V_B" in _wave_map(data)
+
+    def test_data_flow_loop_is_not_a_cycle(self):
+        # P1 writes X and reads Y, P2 writes Y and reads X: data loop only
+        _add_objects(("P1", "procedure", [], ["DW.X"], ["DW.Y"]),
+                     ("P2", "procedure", [], ["DW.Y"], ["DW.X"]))
+        data = client.get("/api/waves").json()
+        waves = _wave_map(data)
+        assert data["cycles"] == []
+        assert "P1" in waves and "P2" in waves
+
+    def test_data_flow_against_a_call_keeps_the_call_order(self):
+        # CALLER calls WORKER, and WORKER reads what CALLER writes:
+        # the call wins, no cycle is reported
+        _add_objects(("WORKER", "procedure", [], [], ["DW.STAGE_OUT"]),
+                     ("CALLER", "procedure", ["WORKER"], ["DW.STAGE_OUT"], []))
+        data = client.get("/api/waves").json()
+        waves = _wave_map(data)
+        assert data["cycles"] == []
+        assert waves["CALLER"] > waves["WORKER"]
+
+    def test_self_read_is_ignored(self):
+        _add_objects(("P_SELF", "procedure", [], ["DW.LOG"], ["DW.LOG"]))
+        data = client.get("/api/waves").json()
+        assert data["cycles"] == []
+        assert "P_SELF" in _wave_map(data)
+
+    def test_call_cycle_still_reported_alongside_data_flow(self):
+        _add_objects(("CA", "procedure", ["CB"], ["DW.CX"], []),
+                     ("CB", "procedure", ["CA"], [], ["DW.CX"]),
+                     ("V_CX", "view", [], [], ["DW.CX"]))
+        data = client.get("/api/waves").json()
+        # objects blocked behind a cycle are listed with it (as before)
+        assert set(data["cycles"]) == {"CA", "CB", "V_CX"}
+
+    def test_wave_objects_do_not_expose_internal_fields(self):
+        for w in client.get("/api/waves").json()["waves"]:
+            for o in w["objects"]:
+                assert not {"refs", "writes", "reads"} & set(o)
+
+
 class TestMigrationWavesCycles:
 
     def test_cycle_detection(self):
