@@ -154,3 +154,27 @@ def test_graph_stops_previous_simulation():
     html = _dashboard()
     assert "if (currentSim) currentSim.stop();" in html
     assert "if (_stopGraph) _stopGraph();" in html
+
+
+def test_graph_touch_preview_then_open():
+    """Touch has no hover: the first tap previews a node, a second tap opens it."""
+    html = _dashboard()
+    assert "Tap again to open" in html
+    assert "if (touch && graphTap.id !== d.id)" in html
+    assert "svg.on('pointerdown.kind'" in html
+    # double-tap zoom would move the nodes between the two taps
+    assert "svg.call(zoom).on('dblclick.zoom', null)" in html
+
+
+def test_graph_taps_pick_the_nearest_node_at_any_zoom():
+    html = _dashboard()
+    assert "Math.max(d.r * t.k, 22 / pxPerUnit)" in html
+    # a shape hit wins; labels, which run over neighbours, come last
+    assert "onShape ? hit : (nodeAt(e) || (isNode ? hit : null))" in html
+    assert "hit-area" not in html  # enlarged invisible circles stole neighbours' taps
+
+
+def test_graph_tooltip_stays_on_screen_and_dismisses():
+    html = _dashboard()
+    assert "document.documentElement.clientWidth - w - 8" in html
+    assert "closest('#graph-container svg')) graphTap.hide()" in html

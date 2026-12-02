@@ -68,6 +68,7 @@ class SQLAnalyzer:
     # A string literal is matched first and kept, so comment markers inside quotes
     # ('a--b', "http://x") survive while real comments are removed.
     _SQL_COMMENT = re.compile(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", re.DOTALL)
+    _SQL_STRING = re.compile(r"'(?:[^']|'')*'")
 
     @classmethod
     def _strip_comments(cls, sql: str) -> str:
@@ -255,9 +256,17 @@ class SQLAnalyzer:
         Uses exact match only — no substring matching."""
         raw: Set[str] = set()
         body = cls._extract_body_sql(ddl)
-        if cls.detect_language(ddl) == "javascript":
+        is_js = cls.detect_language(ddl) == "javascript"
+        if is_js:
             body = cls._strip_js_comments(body)  # a commented-out CALL is not a call
         body = cls._strip_comments(body)
+        if not is_js:
+            # A CALL inside a SQL string counts only when the string is itself a
+            # CALL statement (EXECUTE IMMEDIATE 'CALL ...'); one mentioned in the
+            # middle of a message ('step 3: CALL X failed') is text.
+            body = cls._SQL_STRING.sub(
+                lambda s: s.group(0) if re.match(r"'\s*CALL\b", s.group(0), re.IGNORECASE)
+                else "'" + " " * (len(s.group(0)) - 2) + "'", body)
         parsed = cls._safe_parse(body) if len(body) <= cls._MAX_CALL_PARSE else []
         for stmt in parsed:
             if stmt is None:

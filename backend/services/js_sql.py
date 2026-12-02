@@ -302,8 +302,8 @@ class _Resolver:
         parens: Dict[int, int] = {}
         pstack: List[int] = []
         bstack: List[int] = []
-        # block: [open, close, parent, is_function, params, iter_source]
-        self.blocks: List[list] = []
+        # block: [open, close, parent, is_function, params, iter_source, name, param_paren]
+        blocks: List[list] = []
         for hit in re.finditer(r"[(){}]", m):
             k, c = hit.start(), hit.group()
             if c == "(":
@@ -312,42 +312,70 @@ class _Resolver:
                 if pstack:
                     parens[k] = pstack.pop()
             elif c == "{":
-                parent = bstack[-1] if bstack else -1
-                self.blocks.append([k, len(m), parent, *self._function_header(k, parens)])
-                bstack.append(len(self.blocks) - 1)
+                blocks.append([k, len(m), -1, *self._function_header(k, parens)])
+                bstack.append(len(blocks) - 1)
             elif bstack:
-                self.blocks[bstack.pop()][1] = k
+                blocks[bstack.pop()][1] = k
+        # arrow functions with an expression body: (q) => snowflake.execute(...)
+        for hit in re.finditer(r"=>(?!\s*\{)", m):
+            body = hit.end()
+            header = self._function_header(body, parens)
+            if header[0]:
+                blocks.append([body, self.expr_end(body), -1, *header])
+        # nesting: sort by start (outer first on ties) and assign parents
+        blocks.sort(key=lambda blk: (blk[0], -blk[1]))
+        stack: List[int] = []
+        for idx, blk in enumerate(blocks):
+            while stack and blocks[stack[-1]][1] < blk[0]:
+                stack.pop()
+            blk[2] = stack[-1] if stack else -1
+            stack.append(idx)
+        self.blocks = blocks
         self.opens = [b[0] for b in self.blocks]
+        self.paren_close = {o: c for c, o in parens.items()}
 
     def _function_header(self, brace: int, parens: Dict[int, int]):
-        """(is_function, params, iter_source) for the block opening at `brace`."""
+        """(is_function, params, iter_source, name, param_paren) for the block
+        opening at `brace`. `name` is how the function can be called (function
+        f(), f = function(), f = () =>, f: function(), method shorthand f() {});
+        `param_paren` is the position of its parameter list's '(' if it has one."""
         m = self.m
+        not_function = (False, [], None, None, None)
         j = brace - 1
         while j >= 0 and m[j].isspace():
             j -= 1
-        start, params_text = None, None
+        start, params_text, name, param_paren = None, None, None, None
         if j >= 1 and m[j - 1:j + 1] == "=>":
             k = j - 2
             while k >= 0 and m[k].isspace():
                 k -= 1
             if k >= 0 and m[k] == ")" and k in parens:
-                start, params_text = parens[k], m[parens[k] + 1:k]
+                start, params_text, param_paren = parens[k], m[parens[k] + 1:k], parens[k]
             else:
                 w = re.search(rf"({_IDENT})$", m[max(0, k - 200):k + 1])
                 if not w:
-                    return False, [], None
+                    return not_function
                 start, params_text = k + 1 - len(w.group(1)), w.group(1)
+            bound = re.search(rf"({_IDENT})\s*[:=]\s*(?:async\s+)?$", m[max(0, start - 200):start])
+            name = bound.group(1) if bound else None
         elif j >= 0 and m[j] == ")" and j in parens:
             o = parens[j]
             before = m[max(0, o - 200):o]
             w = re.search(rf"({_IDENT})\s*$", before)
             if w and w.group(1) in _CONTROL_WORDS:
-                return False, [], None
-            f = re.search(rf"function\s*\*?\s*(?:{_IDENT})?\s*$", before)
+                return not_function
+            f = re.search(rf"function\s*\*?\s*({_IDENT})?\s*$", before)
             start = o - (len(before) - f.start()) if f else o
-            params_text = m[o + 1:j]
+            params_text, param_paren = m[o + 1:j], o
+            if f and f.group(1):
+                name = f.group(1)
+            elif f:
+                bound = re.search(rf"({_IDENT})\s*[:=]\s*$", m[max(0, start - 200):start])
+                name = bound.group(1) if bound else None
+            elif w and w.group(1) != "function":
+                name = w.group(1)                # method shorthand: name(a) { ... }
         else:
-            return False, [], None
+            return not_function
         params = []
         for a, b in _split(params_text, ","):
             p = re.match(rf"\s*(?:\.\.\.)?({_IDENT})", params_text[a:b])
@@ -357,17 +385,17 @@ class _Resolver:
         cb = re.search(rf"({_IDENT}|\])\s*\.\s*(?:forEach|map|filter|some|every)\s*\(\s*$",
                        m[window:start])
         if not cb:
-            return True, params, None
+            return True, params, None, name, param_paren
         if cb.group(1) != "]":
-            return True, params, (cb.group(1), start)
+            return True, params, (cb.group(1), start), None, param_paren
         close = window + cb.start(1)          # receiver is an array literal: [ ... ]
         depth, k = 0, close
         while k >= 0:
             depth += {"]": 1, "[": -1}.get(m[k], 0)
             if depth == 0:
-                return True, params, (self.s[k:close + 1], k)
+                return True, params, (self.s[k:close + 1], k), None, param_paren
             k -= 1
-        return True, params, None
+        return True, params, None, None, param_paren
 
     def block_at(self, p: int) -> int:
         b = bisect_right(self.opens, p - 1) - 1
@@ -459,14 +487,21 @@ class _Resolver:
             for name in blk[4]:
                 declare(b, name)
 
-        # function parameters: unknown, or the elements of the array iterated over
+        # function parameters: the arguments at every call site, the elements of
+        # the array a callback iterates over, or unknown
         for b, blk in enumerate(self.blocks):
-            for idx, name in enumerate(blk[4]):
-                if idx == 0 and blk[5]:
-                    seg = (blk[5][0], blk[5][1], "iter")
+            params, iter_src, fname, param_paren = blk[4], blk[5], blk[6], blk[7]
+            sites = self._call_sites(fname, param_paren) if fname and params else []
+            for idx, name in enumerate(params):
+                values = self.vals.setdefault((b, name), [])
+                if idx == 0 and iter_src:
+                    values.append([(iter_src[0], iter_src[1], "iter")])
+                elif sites:
+                    for args, pos in sites:
+                        arg = args[idx] if idx < len(args) else (None, pos)
+                        values.append([(arg[0], arg[1], "expr")])
                 else:
-                    seg = (None, blk[0], "expr")
-                self.vals.setdefault((b, name), []).append([seg])
+                    values.append([(None, blk[0], "expr")])
 
         events = [(hit.start(), "assign", (hit, kind)) for hit, kind in assigns]
         events += [(hit.start(), "for_of", hit) for hit in for_of]
@@ -503,6 +538,26 @@ class _Resolver:
             close = self.expr_end(hit.end())
             scope = self.lookup(hit.group(1), hit.start())
             self.pushes.setdefault((scope, hit.group(1)), []).append((s[hit.end():close], hit.end()))
+
+    MAX_CALL_SITES = 200
+
+    def _call_sites(self, fname: str, param_paren: Optional[int]):
+        """[(args, pos)] for each call of `fname` (also as obj.fname(...)); each
+        args entry is (text, position)."""
+        s, m, sites = self.s, self.m, []
+        for hit in re.finditer(rf"(?<![\w$]){re.escape(fname)}\s*\(", m):
+            open_ = hit.end() - 1
+            close = self.paren_close.get(open_)
+            if open_ == param_paren or close is None:
+                continue  # the definition itself, or unbalanced
+            inner = s[open_ + 1:close]
+            args = [(inner[a:b], open_ + 1 + a) for a, b in _split(mask(inner), ",")]
+            if len(args) == 1 and not args[0][0].strip():
+                args = []
+            sites.append((args, hit.start()))
+            if len(sites) >= self.MAX_CALL_SITES:
+                return []  # too many to follow: leave the parameters unknown
+        return sites
 
     # ---- evaluation -----------------------------------------------------
     def eval_var(self, name: str, p: int, depth: int, seen: frozenset) -> List[str]:

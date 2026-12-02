@@ -352,6 +352,8 @@
         .graph-tooltip.visible { display: block; }
         .graph-tooltip .tt-name { font-weight: 600; margin-bottom: 4px; }
         .graph-tooltip .tt-detail { color: var(--text-muted); }
+        .graph-tooltip .tt-hint { color: var(--accent); margin-top: 4px; }
+        .graph-tooltip .tt-hint:empty { display: none; }
 
         /* DAG pipelines */
         .pipeline-card {
@@ -623,6 +625,7 @@
 <div class="graph-tooltip" id="graphTooltip">
     <div class="tt-name"></div>
     <div class="tt-detail"></div>
+    <div class="tt-hint"></div>
 </div>
 
 <script>
@@ -1071,7 +1074,16 @@ function initGraph(objects, edges, clusters) {
     const zoom = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => {
         g.attr('transform', e.transform);
     });
-    svg.call(zoom);
+    // No double-click / double-tap zoom: on touch, tap-then-tap opens a node
+    svg.call(zoom).on('dblclick.zoom', null);
+
+    // Pointer kind of the latest press, and the node a touch user has previewed
+    const graphTap = {pointer: 'mouse', id: null, hide: () => {}};
+    svg.on('pointerdown.kind', e => { graphTap.pointer = e.pointerType || 'mouse'; });
+    // Touching anywhere outside the graph dismisses the preview
+    document.addEventListener('pointerdown', e => {
+        if (!e.target.closest || !e.target.closest('#graph-container svg')) graphTap.hide();
+    });
 
     function fitToView(nodes) {
         if (!nodes.length) return;
@@ -1209,23 +1221,65 @@ function initGraph(objects, edges, clusters) {
 
         currentLabels = labels;
 
-        // Hover tooltip
-        nodeG.on('mouseover', (e, d) => {
+        // Tooltip: hover with a mouse; on touch the first tap shows it and a
+        // second tap on the same node opens the code
+        const showTooltip = (e, d, touch) => {
             const obj = objMap[d.id];
             tooltip.querySelector('.tt-name').textContent = d.label;
             tooltip.querySelector('.tt-detail').textContent = obj
                 ? `${obj.object_type} | ${obj.category} | ${obj.loc} LOC | ${obj.migration_status}`
                 : (d.isCluster ? 'Cluster node' : 'Unknown');
+            tooltip.querySelector('.tt-hint').textContent =
+                touch && obj && !d.isCluster ? 'Tap again to open' : '';
             tooltip.classList.add('visible');
-        }).on('mousemove', e => {
-            tooltip.style.left = (e.pageX + 12) + 'px';
-            tooltip.style.top = (e.pageY - 10) + 'px';
-        }).on('mouseout', () => {
-            tooltip.classList.remove('visible');
-        });
+            placeTooltip(e);
+        };
+        const placeTooltip = e => {
+            const w = tooltip.offsetWidth, h = tooltip.offsetHeight;
+            const maxX = window.scrollX + document.documentElement.clientWidth - w - 8;
+            const maxY = window.scrollY + document.documentElement.clientHeight - h - 8;
+            tooltip.style.left = Math.max(window.scrollX + 8, Math.min(e.pageX + 12, maxX)) + 'px';
+            tooltip.style.top = Math.max(window.scrollY + 8, Math.min(e.pageY - 10, maxY)) + 'px';
+        };
+        const hideTooltip = () => { tooltip.classList.remove('visible'); graphTap.id = null; };
+        graphTap.hide = hideTooltip;
 
-        // Click to view code
-        nodeG.on('click', (e, d) => {
+        nodeG.on('mouseover', (e, d) => { if (graphTap.pointer === 'mouse') showTooltip(e, d, false); })
+            .on('mousemove', e => { if (graphTap.pointer === 'mouse') placeTooltip(e); })
+            .on('mouseout', () => { if (graphTap.pointer === 'mouse') hideTooltip(); });
+
+        // The node nearest the pointer, within 22 screen pixels at any zoom level,
+        // so small or crowded nodes are easy to hit and a neighbour never steals it
+        const nodeAt = e => {
+            const t = d3.zoomTransform(svg.node());
+            const [px, py] = d3.pointer(e, svg.node());
+            const pxPerUnit = svg.node().getBoundingClientRect().width / width || 1;
+            let best = null, bestDist = Infinity;
+            for (const d of nodes) {
+                const dist = Math.hypot(t.applyX(d.x) - px, t.applyY(d.y) - py);
+                const reach = Math.max(d.r * t.k, 22 / pxPerUnit);
+                if (dist <= reach && dist < bestDist) { best = d; bestDist = dist; }
+            }
+            return best;
+        };
+
+        // Click (mouse) or second tap on the same node (touch) opens the code
+        svg.on('click.nodes', e => {
+            if (e.defaultPrevented) return;  // end of a drag or pan
+            // A hit on a node's shape wins, then the nearest node, then a label
+            // (labels run over neighbouring nodes, so they come last)
+            const hit = e.target && e.target.__data__;
+            const isNode = hit && nodes.includes(hit);
+            const onShape = isNode && /^(circle|rect)$/i.test(e.target.tagName);
+            const d = onShape ? hit : (nodeAt(e) || (isNode ? hit : null));
+            if (!d) { hideTooltip(); return; }
+            const touch = graphTap.pointer !== 'mouse';
+            if (touch && graphTap.id !== d.id) {
+                showTooltip(e, d, true);
+                graphTap.id = d.id;
+                return;
+            }
+            hideTooltip();
             if (!d.isCluster && objMap[d.id]) viewCode(d.id);
         });
 

@@ -37,7 +37,7 @@ class VirtualNodeResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.post("/nodes/{name}/split", response_model=SplitResponse)
+@router.post("/nodes/{name:path}/split", response_model=SplitResponse)
 async def split_node(name: str, request: SplitRequest, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
@@ -101,7 +101,7 @@ async def split_node(name: str, request: SplitRequest, db: Session = Depends(get
     }
 
 
-@router.post("/nodes/{name}/unsplit")
+@router.post("/nodes/{name:path}/unsplit")
 async def unsplit_node(name: str, request: SplitRequest, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
@@ -149,7 +149,7 @@ async def list_virtual_nodes(db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/nodes/{name}/split-preview")
+@router.get("/nodes/{name:path}/split-preview")
 async def get_split_preview(name: str, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:

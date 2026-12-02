@@ -1260,3 +1260,46 @@ class TestJsResolution:
         start = time.time()
         assert _shape(ddl) == ([], [], ["SP_CHILD"], False)
         assert time.time() - start < 10
+
+
+class TestJsHelperFunctions:
+    """SQL routed through a helper: the parameter takes every call's argument."""
+
+    def test_named_helper(self):
+        ddl = _js("function run(sql) { snowflake.createStatement({sqlText: sql}).execute(); }\n"
+                  'run("TRUNCATE TABLE DW.T9");\nrun("INSERT INTO DW.T9 SELECT * FROM DW.T8");')
+        assert _shape(ddl) == (["DW.T8"], ["DW.T9"], [], False)
+
+    def test_expression_arrow_helper(self):
+        ddl = _js("const exec = (q, b) => snowflake.execute({sqlText: q, binds: b});\n"
+                  'exec("DELETE FROM DW.T7", []);\nvar q = "DELETE FROM DW.NOT_THIS";')
+        assert _shape(ddl) == ([], ["DW.T7"], [], False)
+
+    def test_object_method_helper_and_call_inside_it(self):
+        ddl = _js("var h = { go: function (q) { return snowflake.execute({sqlText: q}); } };\n"
+                  'h.go("DELETE FROM DW.T6");\nh.go("CALL DW.SP_CHILD()");')
+        assert _shape(ddl) == ([], ["DW.T6"], ["SP_CHILD"], False)
+
+    def test_helper_never_called_is_dynamic(self):
+        ddl = _js("function run(sql) { snowflake.execute({sqlText: sql}); }")
+        assert _shape(ddl) == ([], [], [], True)
+
+    def test_arrow_callback_over_array(self):
+        ddl = _js("['A', 'B'].forEach(t => snowflake.execute({sqlText: 'TRUNCATE TABLE DW.' + t}));")
+        assert _shape(ddl) == ([], ["DW.A", "DW.B"], [], True)
+
+
+class TestCallInsideSqlString:
+
+    def test_call_mentioned_in_a_message_is_text(self):
+        ddl = _proc("INSERT INTO DW.LOG VALUES ('step 3: CALL DW.SP_Y() failed');")
+        assert SQLAnalyzer.extract_calls(ddl, ["SP_T", "SP_Y"]) == []
+
+    def test_executed_call_string_still_counts(self):
+        for body in ("EXECUTE IMMEDIATE 'CALL DW.SP_Y()';",
+                     "LET q STRING := '  call DW.SP_Y(''x'')';\nEXECUTE IMMEDIATE :q;"):
+            assert SQLAnalyzer.extract_calls(_proc(body), ["SP_T", "SP_Y"]) == ["SP_Y"]
+
+    def test_real_call_with_string_argument(self):
+        ddl = _proc("CALL DW.SP_Y('it''s CALL DW.SP_Z() in text');")
+        assert SQLAnalyzer.extract_calls(ddl, ["SP_T", "SP_Y", "SP_Z"]) == ["SP_Y"]

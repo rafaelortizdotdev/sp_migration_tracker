@@ -221,7 +221,38 @@ async def list_objects(
     return items
 
 
-@router.get("/objects/{name}", response_model=ObjectDetailResponse)
+# Registered before GET /objects/{name} so the path converter there cannot
+# swallow '/history'. Names may contain '/' (sent URL-encoded as %2F).
+@router.get("/objects/{name:path}/history")
+async def get_object_history(name: str, db: Session = Depends(get_db)):
+    """Return ChangeLog entries for a named object (a virtual node shows its parent's)."""
+    obj = db.query(SourceObject).filter(SourceObject.name == name).first()
+    if not obj:
+        vn = db.query(VirtualNode).filter(VirtualNode.name == name).first()
+        obj = db.get(SourceObject, vn.parent_object_id) if vn else None
+    if not obj:
+        raise HTTPException(status_code=404, detail="Object not found")
+
+    logs = (
+        db.query(ChangeLog)
+        .filter(ChangeLog.entity_type == "source_object", ChangeLog.entity_id == obj.id)
+        .order_by(ChangeLog.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": log.id,
+            "action": log.action,
+            "old_state": log.old_state,
+            "new_state": log.new_state,
+            "user": log.user,
+            "timestamp": _utc_iso(log.timestamp),
+        }
+        for log in logs
+    ]
+
+
+@router.get("/objects/{name:path}", response_model=ObjectDetailResponse)
 async def get_object(name: str, db: Session = Depends(get_db)):
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
@@ -233,7 +264,7 @@ async def get_object(name: str, db: Session = Depends(get_db)):
     return _obj_to_dict(obj, state.status if state else "Not Started", include_deps=True)
 
 
-@router.patch("/objects/{name}/status")
+@router.patch("/objects/{name:path}/status")
 async def update_status(name: str, update: StatusUpdate, db: Session = Depends(get_db)):
     if update.status not in VALID_STATUSES:
         raise HTTPException(status_code=422, detail=f"Invalid status '{update.status}'. Must be one of: {', '.join(sorted(VALID_STATUSES))}")
@@ -447,35 +478,6 @@ async def get_migration_waves(db: Session = Depends(get_db)):
     ]
 
     return {"waves": wave_data, "cycles": cycle_members}
-
-
-@router.get("/objects/{name}/history")
-async def get_object_history(name: str, db: Session = Depends(get_db)):
-    """Return ChangeLog entries for a named object (a virtual node shows its parent's)."""
-    obj = db.query(SourceObject).filter(SourceObject.name == name).first()
-    if not obj:
-        vn = db.query(VirtualNode).filter(VirtualNode.name == name).first()
-        obj = db.get(SourceObject, vn.parent_object_id) if vn else None
-    if not obj:
-        raise HTTPException(status_code=404, detail="Object not found")
-
-    logs = (
-        db.query(ChangeLog)
-        .filter(ChangeLog.entity_type == "source_object", ChangeLog.entity_id == obj.id)
-        .order_by(ChangeLog.id.desc())
-        .all()
-    )
-    return [
-        {
-            "id": log.id,
-            "action": log.action,
-            "old_state": log.old_state,
-            "new_state": log.new_state,
-            "user": log.user,
-            "timestamp": _utc_iso(log.timestamp),
-        }
-        for log in logs
-    ]
 
 
 # Keep backward compat — /api/sps redirects to /api/objects?object_type=procedure

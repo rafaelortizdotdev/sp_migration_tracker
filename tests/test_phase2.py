@@ -342,3 +342,33 @@ class TestSplitReviewFindings:
         _add_hybrid_with_reads()
         members = {m for ms in client.get("/api/clusters").json().values() for m in ms}
         assert "SRC" not in members
+
+
+class TestNameWithSlash:
+    """Object names may contain '/'; the dashboard sends them URL-encoded (%2F)."""
+
+    def test_full_lifecycle(self):
+        from urllib.parse import quote
+        db = TestSession()
+        obj = SourceObject(
+            name="OPS/REFRESH", object_type="procedure", schema_name="DW",
+            ddl="TRUNCATE TABLE DW.T_X;\nINSERT INTO DW.T_X SELECT * FROM STAGING.T_Y;\nCALL UPDATE_AGGREGATES();",
+            category="Hybrid", reason="Mix", loc=3, calls='["UPDATE_AGGREGATES"]', called_by=0,
+            target_tables='["DW.T_X"]', dependencies='["STAGING.T_Y"]', source_hash="ccc")
+        db.add(obj)
+        db.flush()
+        db.add(MigrationState(source_object_id=obj.id, status="Not Started"))
+        db.commit()
+        db.close()
+
+        n = quote("OPS/REFRESH", safe="")
+        assert client.get(f"/api/objects/{n}").json()["name"] == "OPS/REFRESH"
+        assert client.patch(f"/api/objects/{n}/status", json={"status": "In Progress"}).status_code == 200
+        history = client.get(f"/api/objects/{n}/history").json()
+        assert history and history[0]["new_state"]
+        assert client.get(f"/api/nodes/{n}/split-preview").json()["can_split"] is True
+        assert client.post(f"/api/nodes/{n}/split", json={"user": "test"}).status_code == 200
+        orch = client.get(f"/api/objects/{quote('OPS/REFRESH_ORCH', safe='')}")
+        assert orch.status_code == 200 and orch.json()["name"] == "OPS/REFRESH_ORCH"
+        assert client.post(f"/api/nodes/{n}/unsplit", json={"user": "test"}).status_code == 200
+        assert client.get("/api/objects/NO_SUCH/history").status_code == 404

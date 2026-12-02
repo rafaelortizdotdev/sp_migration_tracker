@@ -1,5 +1,14 @@
 # Changelog
 
+## Helpers, names with '/', touch graph
+
+- JS: a helper function's parameters take the arguments of every call (`function run(sql)`, `const exec = (q) => ...`, `obj.go = function (q)`), so SQL routed through a helper is analyzed; expression-bodied arrows are scopes too; a helper that is never called stays dynamic
+- SQL: a `CALL` inside a string literal counts only when the string is itself a CALL statement (`EXECUTE IMMEDIATE 'CALL ...'`); `'step 3: CALL X failed'` is text
+- API: object names may contain `/` (`/objects/{name:path}`, split, unsplit, preview, history); previously such objects returned 404
+- Graph on touch screens: the first tap shows the node summary ("Tap again to open"), a second tap opens the code, tapping elsewhere dismisses it; taps pick the nearest node within 22 screen pixels at any zoom (a hit on a node's shape wins); double-tap zoom is off; the tooltip stays inside the viewport. Mouse behaviour is unchanged
+- Sample dataset: no analysis changes (73/73 identical to the previous commit)
+- Tests: 241 total
+
 ## JS: SQL held in variables
 
 - `sqlText: q` now resolves `q` to every string assigned to it (`var`/`let`/`const`, reassignment, `+=`, `+` concatenation; double, single and backtick quotes); `snowflake.createStatement` and `snowflake.execute` alike
