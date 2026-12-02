@@ -663,6 +663,7 @@ async function fetchJSON(url) {
 
 let _graphData = null;
 let _graphInitialized = false;
+let _stopGraph = null;
 
 async function init() {
     let objects, stats, edges, clusters, waves;
@@ -689,6 +690,7 @@ async function init() {
     try { renderWaves(waves); } catch(e) { console.error('Waves:', e); }
     _graphData = { objects, edges, clusters };
     if (_graphInitialized) {
+        if (_stopGraph) _stopGraph();
         document.getElementById('graph-container').innerHTML = '';
         _graphInitialized = false;
         if (document.getElementById('tab-graph').classList.contains('active')) {
@@ -724,10 +726,11 @@ function renderProgress(stats) {
 // ---- Filters ----
 function populateCategoryFilter(stats) {
     const sel = document.getElementById('filterCategory');
-    sel.innerHTML = '<option value="">All Categories</option>';
-    for (const cat of Object.keys(stats.by_category || {}).sort()) {
-        sel.innerHTML += `<option value="${cat}">${cat}</option>`;
-    }
+    const previous = sel.value;
+    const cats = Object.keys(stats.by_category || {}).sort();
+    sel.innerHTML = '<option value="">All Categories</option>' +
+        cats.map(cat => `<option value="${esc(cat)}">${esc(cat)}</option>`).join('');
+    sel.value = cats.includes(previous) ? previous : '';
 }
 
 function getFilteredObjects() {
@@ -795,7 +798,7 @@ function renderInventory() {
                     ).join('')}
                 </select>
             </td>
-            <td><button class="btn-view" onclick="viewCode('${esc(o.name)}')">View</button></td>
+            <td><button class="btn-view" data-view="${esc(o.name)}">View</button></td>
         </tr>`;
     }).join('');
 }
@@ -824,32 +827,41 @@ document.getElementById('filterStatus').addEventListener('change', renderInvento
 async function updateStatus(sel) {
     const name = sel.dataset.name;
     const status = sel.value;
-    const r = await fetch(`${API}/objects/${encodeURIComponent(name)}/status`, {
-        method: 'PATCH',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({status}),
-    });
-    if (!r.ok) {
-        const err = await r.json().catch(() => ({detail: r.statusText}));
-        alert(`Failed to update status: ${err.detail || r.statusText}`);
-        const obj = allObjects.find(o => o.name === name);
+    const obj = allObjects.find(o => o.name === name);
+    try {
+        const r = await fetch(`${API}/objects/${encodeURIComponent(name)}/status`, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({status}),
+        });
+        if (!r.ok) {
+            const err = await r.json().catch(() => ({detail: r.statusText}));
+            throw new Error(err.detail || r.statusText);
+        }
+    } catch (err) {
+        alert(`Failed to update status: ${err.message}`);
         if (obj) sel.value = obj.migration_status;
         return;
     }
-    const obj = allObjects.find(o => o.name === name);
     if (obj) obj.migration_status = status;
-    const [stats, waves] = await Promise.all([fetchJSON(`${API}/stats`), fetchJSON(`${API}/waves`)]);
-    renderProgress(stats);
-    renderWaves(waves);
+    renderInventory();
+    try {
+        const [stats, waves] = await Promise.all([fetchJSON(`${API}/stats`), fetchJSON(`${API}/waves`)]);
+        renderProgress(stats);
+        renderWaves(waves);
+    } catch (err) { console.error('Refresh after status change:', err); }
 }
 
 // ---- Code Viewer ----
+let _viewSeq = 0;
 async function viewCode(name) {
+    const seq = ++_viewSeq;
     try {
         const [data, history] = await Promise.all([
             fetchJSON(`${API}/objects/${encodeURIComponent(name)}`),
             fetchJSON(`${API}/objects/${encodeURIComponent(name)}/history`).catch(() => []),
         ]);
+        if (seq !== _viewSeq) return;  // a newer viewCode() call superseded this one
         document.getElementById('modalTitle').textContent = data.name;
 
         const flags = [];
@@ -872,13 +884,13 @@ async function viewCode(name) {
         if (data.category === 'Hybrid' && !data.is_virtual) {
             actionsEl.style.display = 'flex';
             actionsEl.innerHTML = `
-                <button class="btn-action btn-split" onclick="splitObject('${esc(data.name)}')">Split into ORCH + LOGIC</button>
+                <button class="btn-action btn-split" data-split="${esc(data.name)}">Split into ORCH + LOGIC</button>
             `;
         } else if (data.is_virtual && data.parent_name) {
             actionsEl.style.display = 'flex';
             actionsEl.innerHTML = `
                 <span style="font-size:12px;color:var(--text-muted)">Virtual node from ${esc(data.parent_name)}</span>
-                <button class="btn-action btn-unsplit" onclick="unsplitObject('${esc(data.parent_name)}')">Unsplit (restore parent)</button>
+                <button class="btn-action btn-unsplit" data-unsplit="${esc(data.parent_name)}">Unsplit (restore parent)</button>
             `;
         } else {
             actionsEl.style.display = 'none';
@@ -905,6 +917,8 @@ async function viewCode(name) {
         }
 
         document.getElementById('codeModal').classList.add('open');
+        document.querySelector('#codeModal .modal').scrollTop = 0;
+        document.querySelector('#codeModal .modal-body').scrollTop = 0;
     } catch (err) {
         alert(`Failed to load DDL: ${err.message}`);
     }
@@ -935,6 +949,13 @@ async function unsplitObject(parentName) {
 }
 document.getElementById('modalClose').addEventListener('click', () => {
     document.getElementById('codeModal').classList.remove('open');
+});
+document.addEventListener('click', e => {
+    const el = e.target.closest('[data-view],[data-split],[data-unsplit]');
+    if (!el) return;
+    if (el.dataset.view !== undefined) viewCode(el.dataset.view);
+    else if (el.dataset.split !== undefined) splitObject(el.dataset.split);
+    else unsplitObject(el.dataset.unsplit);
 });
 document.addEventListener('keydown', e => {
     if (e.key === 'Escape') document.getElementById('codeModal').classList.remove('open');
@@ -976,10 +997,10 @@ function renderPipelines(objects, edges, clusters) {
         chainsEl.innerHTML = roots.map(root => {
             const targets = callEdges.filter(e => e.source === root).map(e => e.target);
             return `<div class="pipeline-card">
-                <h4><span class="pipeline-node" onclick="viewCode('${esc(root)}')">${esc(root)}</span>
+                <h4><span class="pipeline-node" data-view="${esc(root)}">${esc(root)}</span>
                     <span class="pipeline-arrow">calls →</span></h4>
                 <div>${targets.map(t =>
-                    `<span class="pipeline-node" onclick="viewCode('${esc(t)}')">${esc(t)}</span>`
+                    `<span class="pipeline-node" data-view="${esc(t)}">${esc(t)}</span>`
                 ).join('')}</div>
             </div>`;
         }).join('');
@@ -995,7 +1016,7 @@ function renderPipelines(objects, edges, clusters) {
             return `<div class="pipeline-card">
                 <h4>Target: ${esc(table)} <span style="font-weight:400;color:var(--text-muted)">(${plural(sps.length, 'object')})</span></h4>
                 <div>${sps.map(s =>
-                    `<span class="pipeline-node" onclick="viewCode('${esc(s)}')">${esc(s)}</span>`
+                    `<span class="pipeline-node" data-view="${esc(s)}">${esc(s)}</span>`
                 ).join('')}</div>
             </div>`;
         }).join('');
@@ -1010,7 +1031,7 @@ function renderWaves(data) {
     if (data.cycles && data.cycles.length > 0) {
         html += `<div class="cycle-warn">
             <strong>Circular dependencies detected (${data.cycles.length} objects):</strong>
-            ${data.cycles.map(n => `<span class="pipeline-node" onclick="viewCode('${esc(n)}')">${esc(n)}</span>`).join(' ')}
+            ${data.cycles.map(n => `<span class="pipeline-node" data-view="${esc(n)}">${esc(n)}</span>`).join(' ')}
             <p style="margin-top:8px;font-size:12px;">These objects form dependency cycles and cannot be ordered into waves. Break the cycle to include them.</p>
         </div>`;
     }
@@ -1022,7 +1043,7 @@ function renderWaves(data) {
                 <span style="font-weight:400;color:var(--text-muted);font-size:12px">${plural(wave.objects.length, 'object')}</span></h4>
             <div class="wave-items">
                 ${wave.objects.map(o => `
-                    <span class="wave-item" onclick="viewCode('${esc(o.name)}')">
+                    <span class="wave-item" data-view="${esc(o.name)}">
                         <span class="wave-status-dot" style="background:${STATUS_COLORS[o.migration_status]||'#475569'}"></span>
                         <span class="${typeBadgeClass(o.object_type)}">${o.object_type[0].toUpperCase()}</span>
                         ${esc(o.name)}
@@ -1072,6 +1093,7 @@ function initGraph(objects, edges, clusters) {
     const showClustersChk = document.getElementById('showClusters');
 
     let currentLabels = null;
+    let currentSim = null;
 
     showLabels.onchange = () => {
         if (currentLabels) {
@@ -1080,6 +1102,7 @@ function initGraph(objects, edges, clusters) {
     };
 
     function buildGraph() {
+        if (currentSim) currentSim.stop();
         g.selectAll('*').remove();
 
         const filteredEdges = edges.filter(e => {
@@ -1140,6 +1163,7 @@ function initGraph(objects, edges, clusters) {
             .force('y', d3.forceY(height / 2).strength(0.06))
             .force('collision', d3.forceCollide().radius(d => d.r + 4))
             .on('end', () => { if (!fitted) { fitted = true; fitToView(nodes); } });
+        currentSim = sim;
 
         const links = g.append('g').selectAll('line')
             .data(validEdges).enter().append('line')
@@ -1214,6 +1238,7 @@ function initGraph(objects, edges, clusters) {
     }
 
     buildGraph();
+    _stopGraph = () => { if (currentSim) currentSim.stop(); };
     showDeps.onchange = () => buildGraph();
     showClustersChk.onchange = () => buildGraph();
 }

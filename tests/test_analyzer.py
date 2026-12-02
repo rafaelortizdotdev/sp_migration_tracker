@@ -1018,3 +1018,28 @@ class TestReviewFindings:
         assert "DW.T9" in r["target_tables"]
         assert "DW.T9" not in r["dependencies"]
         assert "DW.S1" in r["dependencies"]
+
+    def test_double_dash_inside_string_keeps_rest_of_line(self):
+        ddl = _proc("INSERT INTO DW.T1 SELECT 'a--b' FROM DW.S1; CALL DW.SP_Y();")
+        r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T", "SP_Y"])
+        assert r["calls"] == ["SP_Y"]
+        assert "DW.S1" in r["dependencies"]
+
+    def test_block_comment_markers_inside_strings_are_kept(self):
+        ddl = _proc("INSERT INTO DW.T1 SELECT '/*' FROM DW.S1;\nCALL DW.SP_Y();\nINSERT INTO DW.T2 SELECT '*/' FROM DW.S2;")
+        r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T", "SP_Y"])
+        assert r["calls"] == ["SP_Y"]
+        assert {"DW.S1", "DW.S2"} <= set(r["dependencies"])
+
+    def test_real_comments_are_still_removed(self):
+        ddl = _proc("-- CALL DW.SP_Y();\n/* CALL DW.SP_Z(); */\nINSERT INTO DW.T1 SELECT 1 FROM DW.S1; -- it's fine")
+        r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T", "SP_Y", "SP_Z"])
+        assert r["calls"] == []
+        assert r["target_tables"] == ["DW.T1"]
+
+    def test_js_url_in_string_does_not_hide_sql(self):
+        ddl = ("CREATE OR REPLACE PROCEDURE DW.SP_T()\nRETURNS STRING\nLANGUAGE JAVASCRIPT\nAS $$\n"
+               'var u = "http://a"; var s = snowflake.createStatement({sqlText: "INSERT INTO DW.T1 VALUES (1)"});\n'
+               "s.execute(); // done\nreturn u;\n$$;")
+        r = SQLAnalyzer.analyze_procedure("SP_T", ddl, ["SP_T"])
+        assert r["target_tables"] == ["DW.T1"]

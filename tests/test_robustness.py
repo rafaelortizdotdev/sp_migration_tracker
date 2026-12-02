@@ -120,3 +120,37 @@ def test_counts_use_singular_for_one():
     html = _dashboard()
     assert "n === 1 ? '' : 's'" in html
     assert "objects)</span>" not in html
+
+
+def test_no_inline_click_handlers_built_from_names():
+    """Names go in data-* attributes; inline onclick broke on apostrophes/backslashes."""
+    html = _dashboard()
+    assert "onclick=" not in html
+    assert "closest('[data-view],[data-split],[data-unsplit]')" in html
+
+
+def test_category_filter_keeps_selection_on_reload():
+    html = _dashboard()
+    body = html[html.index("function populateCategoryFilter"):html.index("function getFilteredObjects")]
+    assert "const previous = sel.value" in body
+    assert "cats.includes(previous) ? previous : ''" in body
+
+
+def test_status_change_rerenders_table_and_handles_network_errors():
+    html = _dashboard()
+    body = html[html.index("async function updateStatus"):html.index("// ---- Code Viewer")]
+    assert "renderInventory()" in body
+    assert "catch (err)" in body
+
+
+def test_code_viewer_newest_request_wins_and_scrolls_to_top():
+    html = _dashboard()
+    body = html[html.index("async function viewCode"):html.index("async function splitObject")]
+    assert "if (seq !== _viewSeq) return;" in body
+    assert ".modal-body').scrollTop = 0" in body
+
+
+def test_graph_stops_previous_simulation():
+    html = _dashboard()
+    assert "if (currentSim) currentSim.stop();" in html
+    assert "if (_stopGraph) _stopGraph();" in html

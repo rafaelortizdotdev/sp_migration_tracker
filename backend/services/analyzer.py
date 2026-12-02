@@ -62,12 +62,22 @@ class SQLAnalyzer:
             return match.group(1).replace("''", "'").strip()
         return ddl
 
-    @staticmethod
-    def _strip_comments(sql: str) -> str:
-        """Remove SQL comments (-- and /* */).  Does NOT strip // — that is JS only."""
-        sql = re.sub(r'--[^\n]*', '', sql)
-        sql = re.sub(r'/\*.*?\*/', '', sql, flags=re.DOTALL)
-        return sql
+    # A string literal is matched first and kept, so comment markers inside quotes
+    # ('a--b', "http://x") survive while real comments are removed.
+    _SQL_COMMENT = re.compile(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?\*/", re.DOTALL)
+    _JS_COMMENT = re.compile(
+        r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|//[^\n]*|/\*.*?\*/""", re.DOTALL)
+
+    @classmethod
+    def _strip_comments(cls, sql: str) -> str:
+        """Remove SQL comments (-- and /* */), leaving string literals intact.
+        Does NOT strip // — that is JS only."""
+        return cls._SQL_COMMENT.sub(lambda m: m.group(1) or "", sql)
+
+    @classmethod
+    def _strip_js_comments(cls, js: str) -> str:
+        """Remove JavaScript comments (// and /* */), leaving string literals intact."""
+        return cls._JS_COMMENT.sub(lambda m: m.group(1) or "", js)
 
     @staticmethod
     def _extract_js_sql_strings(body: str) -> List[str]:
@@ -346,8 +356,7 @@ class SQLAnalyzer:
 
         if language == "javascript":
             body_raw = cls._extract_body_sql(ddl)
-            body_clean = re.sub(r'//[^\n]*', '', body_raw)
-            body_clean = re.sub(r'/\*.*?\*/', '', body_clean, flags=re.DOTALL)
+            body_clean = cls._strip_js_comments(body_raw)
             body_clean = re.sub(r'--[^\n]*', '', body_clean)
             sql_strings = cls._extract_js_sql_strings(body_clean)
             effective_sql = ";\n".join(sql_strings)

@@ -32,12 +32,12 @@ backend/
     static/vendor/       -> Vendored D3.js v7.9.0, Highlight.js v11.9.0 (no CDN)
 tests/
   conftest.py            -> In-memory SQLite with StaticPool
-  test_analyzer.py       -> 91 unit tests (classification, extraction, language, legacy)
+  test_analyzer.py       -> 95 unit tests (classification, extraction, language, legacy)
   test_api.py            -> 27 API integration tests
   test_phase2.py         -> 29 virtual splitting tests (incl. split nodes across every view)
   test_phase4.py         -> 20 migration waves, history, language/legacy API tests
   test_offline.py        -> 5 offline-asset tests (dashboard and /docs need no network)
-  test_robustness.py     -> 15 startup, importer and dashboard-consistency tests
+  test_robustness.py     -> 20 startup, importer and dashboard-consistency tests
 data/
   lab_dataset.json       -> Fictitious dataset: 31 procedures, 11 views, 31 tables (73 objects)
 ```
@@ -135,7 +135,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-187 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
+196 tests across 6 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, offline operation, and startup robustness.
 
 ## Data Import
 

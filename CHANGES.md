@@ -1,5 +1,15 @@
 # Changelog
 
+## Pre-defense deep test, round 3
+
+- Analyzer: comment stripping is string-aware (SQL `'a--b'`, `'/*'` and JS `"http://..."` no longer delete real code); sample-dataset results unchanged
+- Dashboard: object names travel in `data-*` attributes with one delegated click handler (apostrophes and backslashes in names broke inline `onclick`)
+- Category filter keeps its selection after split/unsplit; a status change re-renders the filtered table and reports network errors
+- Code viewer: the newest request wins and it opens scrolled to the top; the graph stops the previous force simulation before rebuilding
+- Scale check (not in the suite): 2,200 synthetic objects import in 3.4 s, API responses under 70 ms, page ready in 0.9 s, full dependency graph stays responsive
+- Known limit: an object name containing `/` cannot be opened (it splits the URL path)
+- Tests: 196 total
+
 ## Pre-defense deep test, round 2
 
 - History timestamps are sent as UTC with an offset, so the dashboard shows local time (were off by the UTC offset)
