@@ -35,7 +35,8 @@ tests/
   test_analyzer.py       -> 87 unit tests (classification, extraction, language, legacy)
   test_api.py            -> 28 API integration tests
   test_phase2.py         -> 13 virtual splitting tests
-  test_phase4.py         -> 18 migration waves, history, language/legacy API tests
+  test_phase4.py         -> 19 migration waves, history, language/legacy API tests
+  test_offline.py        -> 5 offline-asset tests (dashboard and /docs need no network)
 data/
   lab_dataset.json       -> Fictitious dataset: 31 procedures, 11 views, 31 tables (73 objects)
 ```
@@ -133,7 +134,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-146 tests across 4 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, and language/legacy fields.
+152 tests across 5 test files covering analyzer classification, API endpoints, virtual splitting, migration waves, change history, language/legacy fields, and offline operation.
 
 ## Data Import
 
@@ -149,5 +150,5 @@ python import_data.py path/to/data.json
 
 - **Backend**: FastAPI, SQLAlchemy, SQLite (PostgreSQL-ready), Pydantic
 - **Analysis**: sqlglot (Snowflake dialect AST parsing)
-- **Frontend**: Jinja2, D3.js v7.9.0, Highlight.js v11.9.0 (vendored, no CDN)
+- **Frontend**: Jinja2, D3.js v7.9.0, Highlight.js v11.9.0, Swagger UI 5.17.14 (vendored, no CDN)
 - **Testing**: pytest, FastAPI TestClient

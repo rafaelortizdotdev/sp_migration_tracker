@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Migration Tracker</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%233b82f6'/%3E%3C/svg%3E">
     <script src="/static/vendor/d3.v7.min.js"></script>
     <script src="/static/vendor/highlight.min.js"></script>
     <script src="/static/vendor/highlight-sql.min.js"></script>
@@ -496,7 +497,8 @@
 
         @media (max-width: 768px) {
             .header { padding: 12px 16px; }
-            .tabs { padding: 0 16px; }
+            .tabs { padding: 0 16px; overflow-x: auto; }
+            .tab { white-space: nowrap; flex-shrink: 0; }
             .tab-content { padding: 16px; }
             .filters input { width: 100%; }
             .header-stats { display: none; }
@@ -543,6 +545,7 @@
         </select>
         <span class="filter-count" id="filterCount"></span>
     </div>
+    <div style="overflow-x: auto;">
     <table class="inv-table">
         <thead>
             <tr>
@@ -559,6 +562,7 @@
         </thead>
         <tbody id="inventoryBody"></tbody>
     </table>
+    </div>
 </div>
 
 <!-- Migration Order Tab -->
@@ -1022,10 +1026,24 @@ function initGraph(objects, edges, clusters) {
 
     const g = svg.append('g');
 
-    // Zoom
-    svg.call(d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => {
+    const zoom = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => {
         g.attr('transform', e.transform);
-    }));
+    });
+    svg.call(zoom);
+
+    function fitToView(nodes) {
+        if (!nodes.length) return;
+        const pad = 40;
+        const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+        const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + 160;
+        const y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+        const k = Math.min(1.5, width / (x1 - x0), height / (y1 - y0));
+        const t = d3.zoomIdentity
+            .translate(width / 2, height / 2)
+            .scale(k)
+            .translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+        svg.transition().duration(500).call(zoom.transform, t);
+    }
 
     const tooltip = document.getElementById('graphTooltip');
     const showLabels = document.getElementById('showLabels');
@@ -1093,11 +1111,14 @@ function initGraph(objects, edges, clusters) {
         // Filter to only edges with both endpoints present
         const validEdges = graphEdges.filter(e => nodeMap[e.source] && nodeMap[e.target]);
 
+        let fitted = false;
         const sim = d3.forceSimulation(nodes)
             .force('link', d3.forceLink(validEdges).id(d => d.id).distance(80))
-            .force('charge', d3.forceManyBody().strength(-120))
-            .force('center', d3.forceCenter(width / 2, height / 2))
-            .force('collision', d3.forceCollide().radius(d => d.r + 4));
+            .force('charge', d3.forceManyBody().strength(-120).distanceMax(250))
+            .force('x', d3.forceX(width / 2).strength(0.06))
+            .force('y', d3.forceY(height / 2).strength(0.06))
+            .force('collision', d3.forceCollide().radius(d => d.r + 4))
+            .on('end', () => { if (!fitted) { fitted = true; fitToView(nodes); } });
 
         const links = g.append('g').selectAll('line')
             .data(validEdges).enter().append('line')

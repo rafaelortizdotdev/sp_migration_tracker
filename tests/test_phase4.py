@@ -195,6 +195,23 @@ class TestMigrationWaves:
         master_wave = wave_map.get("SP_MASTER", -1)
         assert loader_wave < master_wave
 
+    def test_view_after_table_it_reads(self):
+        db = TestSession()
+        view = SourceObject(
+            name="V_SALES", object_type="view", schema_name="DW",
+            category="Simple View", reason="test", loc=1, calls="[]", called_by=0,
+            target_tables="[]", dependencies='["DW.FACT_SALES"]', source_hash="v1",
+        )
+        db.add(view)
+        db.flush()
+        db.add(MigrationState(source_object_id=view.id, status="Not Started"))
+        db.commit()
+        db.close()
+
+        data = client.get("/api/waves").json()
+        wave_map = {o["name"]: w["wave"] for w in data["waves"] for o in w["objects"]}
+        assert wave_map["V_SALES"] > wave_map["FACT_SALES"]
+
 
 class TestMigrationWavesCycles:
 

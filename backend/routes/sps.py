@@ -4,7 +4,7 @@ Source Object API Routes — procedures, views, and tables.
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 import json
 
 from backend.database import get_db
@@ -36,8 +36,7 @@ class ObjectResponse(BaseModel):
     legacy_reason: Optional[str] = None
     references_legacy: bool = False
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ObjectDetailResponse(ObjectResponse):
@@ -324,18 +323,12 @@ async def get_migration_waves(db: Session = Depends(get_db)):
 
     for obj in objects:
         src = obj.name
-        for callee in _json_load(obj.calls):
-            tgt = name_map.get(callee.split(".")[-1].strip('"').upper())
-            if tgt and tgt != src:
-                if src not in adj[tgt]:
-                    adj[tgt].add(src)
-                    in_degree[src] = in_degree.get(src, 0) + 1
-        for tgt_name in _json_load(obj.target_tables):
-            tgt = name_map.get(tgt_name.split(".")[-1].strip('"').upper())
-            if tgt and tgt != src:
-                if src not in adj[tgt]:
-                    adj[tgt].add(src)
-                    in_degree[src] = in_degree.get(src, 0) + 1
+        refs = _json_load(obj.calls) + _json_load(obj.target_tables) + _json_load(obj.dependencies)
+        for ref in refs:
+            tgt = name_map.get(ref.split(".")[-1].strip('"').upper())
+            if tgt and tgt != src and src not in adj[tgt]:
+                adj[tgt].add(src)
+                in_degree[src] += 1
 
     queue = deque(n for n in all_names if in_degree[n] == 0)
     waves = []

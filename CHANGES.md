@@ -1,5 +1,14 @@
 # Changelog
 
+## Pre-defense hardening
+
+- Migration waves now include read dependencies: views and procedures land after the tables and views they read (previously every view sat in Wave 0)
+- Call graph: bounded repulsion, centering gravity and zoom-to-fit, so disconnected groups no longer drift off-canvas
+- `/docs` serves a vendored Swagger UI 5.17.14; ReDoc disabled (it required a CDN)
+- Inline favicon; inventory table and tab bar scroll horizontally on narrow screens
+- Pydantic models use `ConfigDict` instead of the deprecated `class Config`
+- Tests: `test_offline.py` (5) guards against external assets; wave test for view-after-table (152 total)
+
 ## Phase 5 — Release hygiene
 
 - Added `evaluate_corpus.py`: standalone analyzer that prints summary stats without importing to a database
