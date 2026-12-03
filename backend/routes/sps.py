@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 
 from backend.database import get_db
 from backend.services.analyzer import SQLAnalyzer
-from backend.auth import current_user
+from backend.auth import current_user, require
+from backend.services.inventory import InventoryError, create_object, delete_object
 from collections import defaultdict, deque
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
 
@@ -277,8 +278,40 @@ async def get_object(name: str, db: Session = Depends(get_db)):
     return _obj_to_dict(obj, state.status if state else "Not Started", include_deps=True)
 
 
+class ObjectCreate(BaseModel):
+    object_type: str
+    name: str
+    schema_name: Optional[str] = ""
+    ddl: Optional[str] = ""
+
+
+@router.post("/objects", status_code=201, summary="Crear un objeto (se analiza como en la importación)",
+             description="Tipos: procedure, view, table. Rol mínimo: editor.",
+             dependencies=[Depends(require("editor"))])
+async def create_object_route(body: ObjectCreate, http: Request, db: Session = Depends(get_db)):
+    try:
+        obj = create_object(db, body.object_type, body.name, body.schema_name, body.ddl, current_user(http))
+    except InventoryError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=str(e))
+    state = db.query(MigrationState).filter(MigrationState.source_object_id == obj.id).first()
+    return _obj_to_dict(obj, state.status if state else "Not Started", include_deps=True)
+
+
+@router.delete("/objects/{name:path}", summary="Eliminar un objeto",
+               description="También elimina sus nodos virtuales. Rol mínimo: administrador.",
+               dependencies=[Depends(require("administrador"))])
+async def delete_object_route(name: str, http: Request, db: Session = Depends(get_db)):
+    try:
+        return delete_object(db, name, current_user(http))
+    except InventoryError as e:
+        db.rollback()
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
 @router.patch("/objects/{name:path}/status", summary="Actualizar el estado de migración",
-              description="Estados: Not Started, In Progress, Migrated, Blocked, Deprecated.")
+              description="Estados: Not Started, In Progress, Migrated, Blocked, Deprecated. Rol mínimo: editor.",
+              dependencies=[Depends(require("editor"))])
 async def update_status(name: str, update: StatusUpdate, http: Request, db: Session = Depends(get_db)):
     update.user = current_user(http) or update.user  # the logged-in user, when there is one
     if update.status not in VALID_STATUSES:

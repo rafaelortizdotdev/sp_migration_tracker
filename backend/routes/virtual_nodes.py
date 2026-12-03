@@ -8,7 +8,7 @@ from typing import List, Optional
 import json
 import re
 
-from backend.auth import current_user
+from backend.auth import current_user, require
 from backend.database import get_db
 from backend.services.analyzer import SQLAnalyzer
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
@@ -39,7 +39,8 @@ class VirtualNodeResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.post("/nodes/{name:path}/split", response_model=SplitResponse, summary="Dividir un procedimiento híbrido en ORCH + LOGIC")
+@router.post("/nodes/{name:path}/split", response_model=SplitResponse, summary="Dividir un procedimiento híbrido en ORCH + LOGIC",
+             dependencies=[Depends(require("editor"))])
 async def split_node(name: str, request: SplitRequest, http: Request, db: Session = Depends(get_db)):
     request.user = current_user(http) or request.user
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
@@ -104,7 +105,8 @@ async def split_node(name: str, request: SplitRequest, http: Request, db: Sessio
     }
 
 
-@router.post("/nodes/{name:path}/unsplit", summary="Revertir la división")
+@router.post("/nodes/{name:path}/unsplit", summary="Revertir la división",
+             dependencies=[Depends(require("editor"))])
 async def unsplit_node(name: str, request: SplitRequest, http: Request, db: Session = Depends(get_db)):
     request.user = current_user(http) or request.user
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()

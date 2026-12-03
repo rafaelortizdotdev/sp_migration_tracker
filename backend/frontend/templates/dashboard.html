@@ -500,8 +500,45 @@
             font-size: 13px;
         }
 
+        /* User box, buttons and forms */
+        .user-box { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); }
+        .user-box strong { color: var(--text); }
+        .user-box form { display: inline; }
+        .btn-plain {
+            padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
+            background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+        }
+        .btn-plain:hover { background: var(--border); }
+        .btn-primary {
+            padding: 8px 14px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;
+            background: var(--accent); color: #fff; border: 1px solid var(--accent);
+        }
+        .btn-primary:hover { background: var(--accent-hover); }
+        .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+        .btn-danger { background: #7f1d1d; color: #fecaca; border-color: var(--red); }
+        .btn-danger:hover { background: #991b1b; }
+        .form-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+        .form-body label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-muted); }
+        .form-body input, .form-body select, .form-body textarea, .user-form input, .user-form select {
+            padding: 10px; border-radius: 6px; font-size: 16px;
+            background: var(--bg); color: var(--text); border: 1px solid var(--border);
+        }
+        .form-body textarea { min-height: 200px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
+        .form-hint { font-size: 12px; color: var(--text-muted); }
+        .form-error {
+            padding: 10px 12px; border-radius: 6px; font-size: 13px;
+            background: #450a0a; border: 1px solid var(--red); color: #fecaca;
+        }
+        .form-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 12px 20px;
+                        border-top: 1px solid var(--surface2); }
+        .user-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 16px; }
+        .user-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+        .user-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
         @media (max-width: 768px) {
             .header { padding: 12px 16px; }
+            .user-form label, .user-form button { flex: 1 1 100%; }
+            .form-actions button { flex: 1; }
             .tabs { padding: 0 16px; overflow-x: auto; }
             .tab { white-space: nowrap; flex-shrink: 0; }
             .tab-content { padding: 16px; }
@@ -515,6 +552,7 @@
 <div class="header">
     <h1>Seguimiento de Migración</h1>
     <div class="header-stats" id="headerStats"></div>
+    <div class="user-box" id="userBox"></div>
 </div>
 
 <div class="progress-wrap">
@@ -527,6 +565,7 @@
     <div class="tab" data-tab="waves">Orden de migración</div>
     <div class="tab" data-tab="pipelines">Flujos (DAG)</div>
     <div class="tab" data-tab="graph">Grafo de dependencias</div>
+    <div class="tab" data-tab="users" id="usersTabBtn" style="display:none">Usuarios</div>
 </div>
 
 <!-- Inventory Tab -->
@@ -549,6 +588,7 @@
             <option value="Deprecated">Obsoleto</option>
         </select>
         <span class="filter-count" id="filterCount"></span>
+        <button class="btn-primary" id="newObjectBtn" style="display:none">+ Nuevo objeto</button>
     </div>
     <div style="overflow-x: auto;">
     <table class="inv-table">
@@ -603,6 +643,69 @@
         </span>
     </div>
     <div id="graph-container"></div>
+</div>
+
+<!-- Users Tab (administrators) -->
+<div class="tab-content" id="tab-users">
+    <div class="section-title">Usuarios y roles</div>
+    <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px">
+        <strong>Lector:</strong> consulta todo, no cambia nada.
+        <strong>Editor:</strong> además cambia estados, divide procedimientos y crea objetos.
+        <strong>Administrador:</strong> además elimina objetos y gestiona usuarios.
+    </p>
+    <form class="user-form" id="userForm" autocomplete="off">
+        <label>Usuario <input id="newUserName" required minlength="3" maxlength="50" autocapitalize="none" spellcheck="false"></label>
+        <label>Contraseña <input id="newUserPass" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label>Rol
+            <select id="newUserRole">
+                <option value="lector">Lector</option>
+                <option value="editor">Editor</option>
+                <option value="administrador">Administrador</option>
+            </select>
+        </label>
+        <button class="btn-primary" type="submit">Crear usuario</button>
+    </form>
+    <div class="form-error" id="userFormError" style="display:none;margin-bottom:12px"></div>
+    <div style="overflow-x: auto;">
+    <table class="inv-table">
+        <thead><tr><th>Usuario</th><th>Rol</th><th>Acciones</th></tr></thead>
+        <tbody id="usersBody"></tbody>
+    </table>
+    </div>
+</div>
+
+<!-- New Object Modal -->
+<div class="modal-overlay" id="newObjectModal">
+    <form class="modal" id="newObjectForm" autocomplete="off">
+        <div class="modal-header">
+            <h3>Nuevo objeto</h3>
+            <button class="modal-close" type="button" data-close-new aria-label="Cerrar">&times;</button>
+        </div>
+        <div class="form-body">
+            <label>Tipo
+                <select id="newObjType">
+                    <option value="procedure">Procedimiento</option>
+                    <option value="view">Vista</option>
+                    <option value="table">Tabla</option>
+                </select>
+            </label>
+            <label>Nombre
+                <input id="newObjName" required maxlength="255" autocapitalize="characters" spellcheck="false" placeholder="LOAD_VENTAS">
+            </label>
+            <label>Esquema (opcional)
+                <input id="newObjSchema" maxlength="255" spellcheck="false" placeholder="LAB_DB.ETL">
+            </label>
+            <label>Código de definición (DDL)
+                <textarea id="newObjDdl" spellcheck="false" placeholder="CREATE OR REPLACE PROCEDURE ..."></textarea>
+            </label>
+            <div class="form-hint" id="newObjHint">Obligatorio para procedimientos y vistas. El objeto se analiza igual que en la importación y se recalculan las relaciones del resto del inventario.</div>
+            <div class="form-error" id="newObjError" style="display:none"></div>
+        </div>
+        <div class="form-actions">
+            <button class="btn-plain" type="button" data-close-new>Cancelar</button>
+            <button class="btn-primary" type="submit" id="newObjSubmit">Crear objeto</button>
+        </div>
+    </form>
 </div>
 
 <!-- Code Viewer Modal -->
@@ -670,7 +773,13 @@ const CAT_ES = {
 };
 const TYPE_ES = {procedure: 'procedimiento', view: 'vista', table: 'tabla'};
 const TYPE_ES_PLURAL = {procedure: 'procedimientos', view: 'vistas', table: 'tablas'};
-const ACTION_ES = {status_change: 'cambio de estado', split: 'división', unsplit: 'reversión de división'};
+const ACTION_ES = {status_change: 'cambio de estado', split: 'división', unsplit: 'reversión de división',
+                   create: 'creación', delete: 'eliminación'};
+const ROLE_ES = {lector: 'Lector', editor: 'Editor', administrador: 'Administrador'};
+const ROLE_RANK = {lector: 0, editor: 1, administrador: 2};
+const roleLabel = r => ROLE_ES[r] || r || 'sin rol';
+let ME = {username: null, role: 'lector'};
+const can = role => (ROLE_RANK[ME.role] ?? -1) >= ROLE_RANK[role];
 const PARSE_ES = {ast: 'árbol sintáctico (AST)', regex: 'expresiones regulares', js_tokenizer: 'análisis de JavaScript'};
 const statusLabel = s => STATUS_ES[s] || s;
 const catLabel = c => CAT_ES[c] || c;
@@ -684,6 +793,10 @@ function historyText(h) {
         return nodes.length ? `en ${nodes.join(' y ')}` : '';
     }
     if (h.action === 'unsplit') return 'se restauró el objeto original';
+    if (h.action === 'create') {
+        const st = parse(h.new_state) || {};
+        return `se registró como ${typeLabel(st.object_type || '')}`;
+    }
     return (h.old_state ? statusLabel(h.old_state) + ' → ' : '') + statusLabel(h.new_state || '');
 }
 const clusterLabel = t => t === 'STANDALONE' ? 'sin tabla destino' : t;
@@ -693,10 +806,43 @@ let sortCol = 'name';
 let sortDir = 1;
 
 // ---- Data fetching ----
+function toLogin() {
+    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+}
+// fetch that sends the user to the login page when the session has ended
+async function apiFetch(url, opts) {
+    const r = await fetch(url, opts);
+    if (r.status === 401) { toLogin(); throw new Error('la sesión terminó; inicie sesión de nuevo'); }
+    return r;
+}
 async function fetchJSON(url) {
-    const r = await fetch(url);
+    const r = await apiFetch(url);
     if (!r.ok) throw new Error(`error de la API: ${r.status} ${r.statusText}`);
     return r.json();
+}
+// JSON write; throws the API's own (Spanish) message on failure
+async function apiSend(method, url, body) {
+    const r = await apiFetch(url, {
+        method, headers: {'Content-Type': 'application/json'},
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+        const d = data.detail;
+        throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? 'datos no válidos' : r.statusText);
+    }
+    return data;
+}
+
+async function loadMe() {
+    try { ME = await fetchJSON(`${API}/me`); } catch (e) { console.error('Usuario actual:', e); }
+    const box = document.getElementById('userBox');
+    box.innerHTML = ME.username
+        ? `<span><strong>${esc(ME.username)}</strong> · ${esc(roleLabel(ME.role))}</span>
+           <form method="post" action="/logout"><button class="btn-plain" type="submit">Cerrar sesión</button></form>`
+        : '';
+    document.getElementById('newObjectBtn').style.display = can('editor') ? '' : 'none';
+    document.getElementById('usersTabBtn').style.display = can('administrador') ? '' : 'none';
 }
 
 let _graphData = null;
@@ -705,6 +851,7 @@ let _stopGraph = null;
 
 async function init() {
     let objects, stats, edges, clusters, waves;
+    if (!ME.username && !ME._loaded) { await loadMe(); ME._loaded = true; }
     try {
         [objects, stats, edges, clusters, waves] = await Promise.all([
             fetchJSON(`${API}/objects`),
@@ -832,7 +979,8 @@ function renderInventory() {
             <td>${o.loc}</td>
             <td>
                 <select class="status-select" data-name="${esc(o.name)}" onchange="updateStatus(this)"
-                    ${o.is_virtual ? `disabled title="Nodo virtual de ${esc(o.parent_name||'')}: revierta la división para registrar el estado"` : ''}>
+                    ${o.is_virtual ? `disabled title="Nodo virtual de ${esc(o.parent_name||'')}: revierta la división para registrar el estado"`
+                      : !can('editor') ? `disabled title="Su rol (${esc(roleLabel(ME.role))}) solo permite consultar"` : ''}>
                     ${STATUSES.map(s =>
                         `<option value="${s}" ${o.migration_status===s?'selected':''}>${statusLabel(s)}</option>`
                     ).join('')}
@@ -870,7 +1018,7 @@ async function updateStatus(sel) {
     const status = sel.value;
     const obj = allObjects.find(o => o.name === name);
     try {
-        const r = await fetch(`${API}/objects/${encodeURIComponent(name)}/status`, {
+        const r = await apiFetch(`${API}/objects/${encodeURIComponent(name)}/status`, {
             method: 'PATCH',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({status}),
@@ -923,20 +1071,18 @@ async function viewCode(name) {
         `;
 
         const actionsEl = document.getElementById('modalActions');
-        if (data.category === 'Hybrid' && !data.is_virtual) {
-            actionsEl.style.display = 'flex';
-            actionsEl.innerHTML = `
-                <button class="btn-action btn-split" data-split="${esc(data.name)}">Dividir en ORCH + LOGIC</button>
-            `;
-        } else if (data.is_virtual && data.parent_name) {
-            actionsEl.style.display = 'flex';
-            actionsEl.innerHTML = `
-                <span style="font-size:12px;color:var(--text-muted)">Nodo virtual de ${esc(data.parent_name)}</span>
-                <button class="btn-action btn-unsplit" data-unsplit="${esc(data.parent_name)}">Revertir división (restaurar original)</button>
-            `;
+        const actions = [];
+        if (data.is_virtual && data.parent_name) {
+            actions.push(`<span style="font-size:12px;color:var(--text-muted)">Nodo virtual de ${esc(data.parent_name)}</span>`);
+            if (can('editor')) actions.push(`<button class="btn-action btn-unsplit" data-unsplit="${esc(data.parent_name)}">Revertir división (restaurar original)</button>`);
         } else {
-            actionsEl.style.display = 'none';
+            if (data.category === 'Hybrid' && can('editor'))
+                actions.push(`<button class="btn-action btn-split" data-split="${esc(data.name)}">Dividir en ORCH + LOGIC</button>`);
+            if (can('administrador'))
+                actions.push(`<button class="btn-action btn-danger" data-delete="${esc(data.name)}">Eliminar objeto</button>`);
         }
+        actionsEl.style.display = actions.length ? 'flex' : 'none';
+        actionsEl.innerHTML = actions.join('');
 
         const codeEl = document.getElementById('modalCode');
         codeEl.textContent = data.ddl || '-- Sin código de definición (DDL)';
@@ -969,7 +1115,7 @@ async function viewCode(name) {
 async function splitObject(name) {
     if (!confirm(`¿Dividir ${name} en los nodos virtuales ORCH + LOGIC?`)) return;
     try {
-        const r = await fetch(`${API}/nodes/${encodeURIComponent(name)}/split`, {
+        const r = await apiFetch(`${API}/nodes/${encodeURIComponent(name)}/split`, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: 'dashboard'}),
         });
         if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'No se pudo dividir'); return; }
@@ -981,7 +1127,7 @@ async function splitObject(name) {
 async function unsplitObject(parentName) {
     if (!confirm(`¿Revertir la división de ${parentName}? Se eliminarán los nodos virtuales.`)) return;
     try {
-        const r = await fetch(`${API}/nodes/${encodeURIComponent(parentName)}/unsplit`, {
+        const r = await apiFetch(`${API}/nodes/${encodeURIComponent(parentName)}/unsplit`, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: 'dashboard'}),
         });
         if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'No se pudo revertir la división'); return; }
@@ -989,18 +1135,144 @@ async function unsplitObject(parentName) {
         await init();
     } catch (err) { alert(`Error al revertir la división: ${err.message}`); }
 }
+async function deleteObject(name) {
+    const split = allObjects.some(o => o.is_virtual && o.parent_name === name);
+    const extra = split ? ' También se eliminarán sus nodos virtuales ORCH y LOGIC.' : '';
+    if (!confirm(`¿Eliminar ${name} del inventario?${extra} Esta acción no se puede deshacer; el historial queda registrado.`)) return;
+    try {
+        await apiSend('DELETE', `${API}/objects/${encodeURIComponent(name)}`);
+    } catch (err) { alert(`No se pudo eliminar: ${err.message}`); return; }
+    document.getElementById('codeModal').classList.remove('open');
+    await init();
+}
+
+// ---- New object ----
+function openNewObject() {
+    const f = document.getElementById('newObjectForm');
+    f.reset();
+    document.getElementById('newObjError').style.display = 'none';
+    document.getElementById('newObjectModal').classList.add('open');
+    document.getElementById('newObjName').focus();
+}
+function closeNewObject() { document.getElementById('newObjectModal').classList.remove('open'); }
+document.getElementById('newObjectBtn').addEventListener('click', openNewObject);
+document.querySelectorAll('[data-close-new]').forEach(b => b.addEventListener('click', closeNewObject));
+document.getElementById('newObjectModal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeNewObject();
+});
+document.getElementById('newObjectForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const errEl = document.getElementById('newObjError');
+    const btn = document.getElementById('newObjSubmit');
+    errEl.style.display = 'none';
+    btn.disabled = true;
+    const body = {
+        object_type: document.getElementById('newObjType').value,
+        name: document.getElementById('newObjName').value.trim(),
+        schema_name: document.getElementById('newObjSchema').value.trim(),
+        ddl: document.getElementById('newObjDdl').value,
+    };
+    try {
+        const created = await apiSend('POST', `${API}/objects`, body);
+        closeNewObject();
+        await init();
+        viewCode(created.name);
+    } catch (err) {
+        errEl.textContent = `No se pudo crear: ${err.message}`;
+        errEl.style.display = 'block';
+    } finally { btn.disabled = false; }
+});
+
+// ---- Users (administrators) ----
+async function loadUsers() {
+    const body = document.getElementById('usersBody');
+    let users;
+    try { users = await fetchJSON(`${API}/users`); }
+    catch (err) {
+        body.innerHTML = `<tr><td colspan="3" style="color:var(--red)">No se pudieron cargar los usuarios: ${esc(err.message)}</td></tr>`;
+        return;
+    }
+    body.innerHTML = users.map(u => `<tr>
+        <td style="font-weight:500">${esc(u.username)}${u.username === ME.username ? ' <span style="color:var(--text-muted)">(usted)</span>' : ''}</td>
+        <td><select class="status-select" data-user-role="${esc(u.username)}" data-current="${esc(u.role)}">
+            ${Object.keys(ROLE_ES).map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_ES[r]}</option>`).join('')}
+        </select></td>
+        <td class="user-actions">
+            <button class="btn-plain" data-user-pass="${esc(u.username)}">Cambiar contraseña</button>
+            ${u.username === ME.username ? '' : `<button class="btn-plain btn-danger" data-user-delete="${esc(u.username)}">Eliminar</button>`}
+        </td>
+    </tr>`).join('');
+}
+function showUserError(msg) {
+    const el = document.getElementById('userFormError');
+    el.textContent = msg;
+    el.style.display = msg ? 'block' : 'none';
+}
+document.getElementById('userForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    showUserError('');
+    try {
+        await apiSend('POST', `${API}/users`, {
+            username: document.getElementById('newUserName').value.trim(),
+            password: document.getElementById('newUserPass').value,
+            role: document.getElementById('newUserRole').value,
+        });
+        e.target.reset();
+        await loadUsers();
+    } catch (err) { showUserError(`No se pudo crear el usuario: ${err.message}`); }
+});
+document.getElementById('usersBody').addEventListener('change', async e => {
+    const sel = e.target.closest('[data-user-role]');
+    if (!sel) return;
+    showUserError('');
+    try {
+        await apiSend('PATCH', `${API}/users/${encodeURIComponent(sel.dataset.userRole)}`, {role: sel.value});
+        if (sel.dataset.userRole === ME.username) { location.reload(); return; }
+        sel.dataset.current = sel.value;
+    } catch (err) {
+        sel.value = sel.dataset.current;
+        showUserError(`No se pudo cambiar el rol: ${err.message}`);
+    }
+});
+document.getElementById('usersBody').addEventListener('click', async e => {
+    const pass = e.target.closest('[data-user-pass]');
+    const del = e.target.closest('[data-user-delete]');
+    showUserError('');
+    if (pass) {
+        const name = pass.dataset.userPass;
+        const pw = prompt(`Nueva contraseña para ${name} (al menos 8 caracteres). Sus sesiones abiertas se cerrarán.`);
+        if (pw === null) return;
+        try {
+            await apiSend('PATCH', `${API}/users/${encodeURIComponent(name)}`, {password: pw});
+            if (name === ME.username) { location.reload(); return; }
+            alert(`Contraseña de ${name} actualizada.`);
+        } catch (err) { showUserError(`No se pudo cambiar la contraseña: ${err.message}`); }
+    } else if (del) {
+        const name = del.dataset.userDelete;
+        if (!confirm(`¿Eliminar el usuario ${name}?`)) return;
+        try {
+            await apiSend('DELETE', `${API}/users/${encodeURIComponent(name)}`);
+            await loadUsers();
+        } catch (err) { showUserError(`No se pudo eliminar el usuario: ${err.message}`); }
+    }
+});
+
 document.getElementById('modalClose').addEventListener('click', () => {
     document.getElementById('codeModal').classList.remove('open');
 });
 document.addEventListener('click', e => {
-    const el = e.target.closest('[data-view],[data-split],[data-unsplit]');
+    const el = e.target.closest('[data-view],[data-split],[data-unsplit],[data-delete]');
     if (!el) return;
     if (el.dataset.view !== undefined) viewCode(el.dataset.view);
     else if (el.dataset.split !== undefined) splitObject(el.dataset.split);
+    else if (el.dataset.delete !== undefined) deleteObject(el.dataset.delete);
     else unsplitObject(el.dataset.unsplit);
 });
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') document.getElementById('codeModal').classList.remove('open');
+    if (e.key === 'Escape') {
+        document.getElementById('codeModal').classList.remove('open');
+        closeNewObject();
+    }
 });
 document.getElementById('codeModal').addEventListener('click', e => {
     if (e.target === e.currentTarget) e.currentTarget.classList.remove('open');
@@ -1013,6 +1285,7 @@ document.querySelectorAll('.tab').forEach(tab => {
         document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
         tab.classList.add('active');
         document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+        if (tab.dataset.tab === 'users') loadUsers();
         if (tab.dataset.tab === 'graph' && !_graphInitialized && _graphData) {
             _graphInitialized = true;
             try { initGraph(_graphData.objects, _graphData.edges, _graphData.clusters); }

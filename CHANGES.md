@@ -1,5 +1,16 @@
 # Registro de cambios
 
+## Usuarios, roles, creación y eliminación de objetos
+
+- Inicio de sesión con página propia (`/login`) y botón **Cerrar sesión**; reemplaza el cuadro de HTTP Basic del navegador (HTTP Basic sigue aceptándose para clientes de la API). Sin sesión, las páginas redirigen a `/login` y la API responde 401 en español
+- Tres roles, cada uno incluye al anterior: **Lector** (consulta), **Editor** (estados, división, creación de objetos) y **Administrador** (eliminación de objetos y gestión de usuarios). La API los aplica con 403 y un mensaje que explica el rol requerido; el tablero oculta o desactiva lo que el rol no permite
+- Pestaña **Usuarios** (administradores): crear usuarios, cambiar el rol, restablecer la contraseña y eliminar; siempre queda al menos un administrador y nadie puede eliminarse a sí mismo. Contraseñas con PBKDF2-SHA256; cambiar una contraseña cierra las sesiones de ese usuario
+- **+ Nuevo objeto**: crea procedimientos, vistas o tablas desde la interfaz; se analizan igual que en la importación y se recalcula todo el inventario (llamadas, llamadores, categorías, referencias a objetos heredados)
+- **Eliminar objeto**: elimina un objeto, su estado y sus nodos virtuales y recalcula el inventario; los nodos virtuales no se eliminan directamente (se revierte la división). El historial del objeto eliminado se conserva para auditoría, pero nunca se asocia a un objeto nuevo que reutilice su identificador
+- El historial registra creaciones y eliminaciones con el usuario que las hizo
+- `.gitignore` excluye la clave de sesión generada (`data/clave_sesion.txt`)
+- Pruebas: 352 en total (47 de usuarios y roles, 24 de creación y eliminación)
+
 ## Autenticación
 
 - Toda la aplicación exige usuario y contraseña (HTTP Basic): tablero, API, `/docs`, `/openapi.json` y archivos estáticos; solo `/health` es público

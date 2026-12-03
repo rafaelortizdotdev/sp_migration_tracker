@@ -20,8 +20,9 @@ env/
 *.db.*
 *.sqlite3
 
-# Login credentials generated on first start
+# Login credentials and session key generated on first start
 data/credenciales.txt
+data/clave_sesion.txt
 
 # Proprietary data (real Snowflake DDL — not for public repo)
 data/sp_output.json

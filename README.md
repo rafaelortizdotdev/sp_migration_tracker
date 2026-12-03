@@ -12,15 +12,28 @@ python import_data.py                          # carga data/lab_dataset.json
 uvicorn backend.main:app --reload              # http://127.0.0.1:8000
 ```
 
-## Acceso
+## Acceso, usuarios y roles
 
-Toda la aplicación (tablero, API, `/docs` y archivos estáticos) exige usuario y contraseña mediante autenticación HTTP Basic; el navegador muestra su propio cuadro de inicio de sesión y el tablero y Swagger reutilizan esas credenciales. Solo `/health` es público.
+Toda la aplicación (tablero, API, `/docs` y archivos estáticos) exige iniciar sesión; solo `/health` y la página `/login` son públicos. El navegador inicia sesión en `/login` (formulario en español, cookie de sesión firmada, `HttpOnly`, `SameSite=Strict`, 12 horas) y cierra sesión con el botón **Cerrar sesión**. Los clientes de la API pueden enviar las mismas credenciales por HTTP Basic.
 
-- Usuario: `TRACKER_USER` (por defecto `admin`)
-- Contraseña: `TRACKER_PASSWORD`. Si no se define, la aplicación genera una contraseña aleatoria al primer inicio, la guarda en `data/credenciales.txt` (excluido de Git) y la muestra en la consola. Para cambiarla, edite ese archivo o defina la variable.
-- Con Docker Compose la variable es obligatoria: `TRACKER_PASSWORD=... docker compose up`
-- El historial de cambios registra el usuario que inició sesión.
-- HTTP Basic envía la contraseña en cada petición: fuera de `127.0.0.1` sirva la aplicación detrás de HTTPS. Para cerrar sesión, cierre el navegador.
+| Rol | Puede |
+|-----|-------|
+| **Lector** | Consultar todo: inventario, olas, flujos, grafo, código e historial |
+| **Editor** | Lo anterior, y además cambiar estados, dividir y revertir divisiones, y **crear objetos** |
+| **Administrador** | Lo anterior, y además **eliminar objetos** y **gestionar usuarios** (crear, cambiar rol, restablecer contraseña, eliminar) |
+
+- Primer administrador: usuario `TRACKER_USER` (por defecto `admin`) y contraseña `TRACKER_PASSWORD`. Si no se define, la aplicación genera una contraseña aleatoria al primer inicio, la guarda en `data/credenciales.txt` (excluido de Git) y la muestra en la consola. Solo se usa cuando aún no existe ningún usuario.
+- Los demás usuarios se gestionan en la pestaña **Usuarios** (solo administradores). Siempre queda al menos un administrador y nadie puede eliminar su propio usuario.
+- Las contraseñas se guardan con PBKDF2-SHA256 (200.000 iteraciones). Cambiar la contraseña de un usuario cierra sus sesiones abiertas.
+- Con Docker Compose la variable `TRACKER_PASSWORD` es obligatoria: `TRACKER_PASSWORD=... docker compose up`
+- El historial registra el usuario que inició sesión.
+- Fuera de `127.0.0.1`, sirva la aplicación detrás de HTTPS.
+
+### Crear y eliminar objetos desde la aplicación
+
+- **+ Nuevo objeto** (editor o administrador), en la pestaña Inventario: tipo (procedimiento, vista o tabla), nombre, esquema opcional y código de definición (DDL, obligatorio para procedimientos y vistas). El objeto se analiza igual que en la importación y se recalcula todo el inventario: quién llama a quién, las categorías (un procedimiento puede pasar a Híbrido al aparecer el procedimiento que llama) y las referencias a objetos heredados.
+- **Eliminar objeto** (administrador), en el visor de código: elimina el objeto, su estado y, si estaba dividido, sus nodos virtuales, y recalcula el inventario. El historial del objeto eliminado se conserva como registro de auditoría, pero nunca se asocia a un objeto creado después.
+- La importación por línea de comandos (`python import_data.py`) sigue disponible para cargar un inventario completo.
 
 ## Arquitectura
 
@@ -29,18 +42,21 @@ import_data.py          -> Lee el JSON, ejecuta el analizador (sqlglot) y carga 
 evaluate_corpus.py      -> Análisis independiente: ejecuta el analizador e imprime un resumen
 backend/
   main.py               -> Aplicación FastAPI y plantillas Jinja2
-  auth.py               -> Autenticación HTTP Basic (usuario y contraseña)
+  auth.py               -> Usuarios, roles, sesiones e inicio de sesión (cookie firmada o HTTP Basic)
   database.py           -> Motor y sesión de SQLAlchemy
-  models.py             -> SourceObject, MigrationState, VirtualNode, DAGGroup, ChangeLog
+  models.py             -> SourceObject, MigrationState, VirtualNode, DAGGroup, ChangeLog, User
   services/
     analyzer.py         -> SQLAnalyzer: análisis con árboles sintácticos (sqlglot) y respaldo con expresiones regulares
     js_sql.py           -> Resolución estática del SQL en procedimientos JavaScript
+    inventory.py        -> Crear y eliminar objetos y recalcular el análisis de todo el inventario
   routes/
-    sps.py              -> /api/objects, /api/stats, /api/edges, /api/clusters, /api/waves
+    sps.py              -> /api/objects (consultar, crear, eliminar), /api/stats, /api/edges, /api/clusters, /api/waves
     virtual_nodes.py    -> /api/nodes/{name}/split, unsplit, split-preview
+    users.py            -> /login, /logout, /api/me y /api/users (gestión de usuarios)
   frontend/
     templates/
       dashboard.html    -> Tablero de una sola página (D3, Highlight.js), en español
+      login.html        -> Página de inicio de sesión
     static/vendor/      -> D3.js v7.9.0, Highlight.js v11.9.0 y Swagger UI incluidos localmente (sin CDN)
 tests/
   conftest.py           -> SQLite en memoria con StaticPool
@@ -49,8 +65,9 @@ tests/
   test_phase2.py        -> 32 pruebas de división virtual (incl. nodos divididos en todas las vistas)
   test_phase4.py        -> 30 pruebas de olas de migración (incl. flujo de datos), historial y campos de la API
   test_offline.py       -> 5 pruebas de funcionamiento sin conexión (el tablero y /docs no usan la red)
-  test_auth.py          -> 26 pruebas de autenticación
-  test_robustness.py    -> 31 pruebas de arranque, importador, coherencia del tablero e interfaz en español
+  test_auth.py          -> 47 pruebas de inicio de sesión, sesiones, roles y gestión de usuarios
+  test_inventory.py     -> 24 pruebas de creación y eliminación de objetos
+  test_robustness.py    -> 35 pruebas de arranque, importador, coherencia del tablero, roles en la interfaz e interfaz en español
 data/
   lab_dataset.json      -> Conjunto de datos ficticio: 31 procedimientos, 11 vistas, 31 tablas (73 objetos)
 ```
@@ -109,21 +126,26 @@ Los patrones de objetos heredados son configurables mediante `SQLAnalyzer.LEGACY
 |--------|------|-------------|
 | GET | `/api/objects` | Lista los objetos (filtros: `object_type`, `category`, `status`, `search`) |
 | GET | `/api/objects/{name}` | Detalle del objeto con DDL, lenguaje e indicadores de objeto heredado |
-| PATCH | `/api/objects/{name}/status` | Actualiza el estado de migración |
+| POST | `/api/objects` | Crea un objeto y recalcula el inventario (editor) |
+| DELETE | `/api/objects/{name}` | Elimina un objeto y sus nodos virtuales (administrador) |
+| PATCH | `/api/objects/{name}/status` | Actualiza el estado de migración (editor) |
 | GET | `/api/objects/{name}/history` | Entradas del historial de cambios de un objeto |
 | GET | `/api/stats` | Conteos por tipo, categoría y estado |
 | GET | `/api/edges` | Aristas del grafo: llamadas entre procedimientos, lecturas y escrituras |
 | GET | `/api/clusters` | Objetos huérfanos agrupados por tabla de destino |
 | GET | `/api/waves` | Olas de orden de migración (ordenamiento topológico con detección de ciclos; quienes escriben una tabla van antes de quienes la leen) |
 | GET | `/api/sps` | Lista de procedimientos con compatibilidad hacia atrás |
-| POST | `/api/nodes/{name}/split` | Divide un procedimiento híbrido en nodos virtuales ORCH + LOGIC |
-| POST | `/api/nodes/{name}/unsplit` | Revierte la división |
+| POST | `/api/nodes/{name}/split` | Divide un procedimiento híbrido en nodos virtuales ORCH + LOGIC (editor) |
+| POST | `/api/nodes/{name}/unsplit` | Revierte la división (editor) |
 | GET | `/api/nodes/{name}/split-preview` | Vista previa del resultado de la división |
 | GET | `/api/virtual-nodes` | Lista los nodos virtuales |
+| GET | `/api/me` | Usuario actual y su rol |
+| GET, POST | `/api/users` | Lista y crea usuarios (administrador) |
+| PATCH, DELETE | `/api/users/{username}` | Cambia el rol o la contraseña, o elimina un usuario (administrador) |
 
 ## Tablero
 
-Aplicación de una sola página con cuatro pestañas. La interfaz está en español; la API conserva sus valores internos en inglés (categorías y estados) para mantener la compatibilidad.
+Aplicación de una sola página con cuatro pestañas, más **Usuarios** para los administradores. La cabecera muestra el usuario, su rol y el botón para cerrar sesión; los controles que el rol no permite no se muestran (o aparecen desactivados con su explicación). La interfaz está en español; la API conserva sus valores internos en inglés (categorías y estados) para mantener la compatibilidad.
 
 1. **Inventario** — tabla con búsqueda y filtros, con insignias de lenguaje, indicadores de objeto heredado y de SQL dinámico, edición del estado en línea y una ventana con el visor de código que incluye los controles de división y el historial de cambios
 2. **Orden de migración** — visualización topológica por olas que muestra qué objetos pueden migrarse en paralelo, con detección de ciclos. Un objeto queda después de lo que llama y lee, y después de los procedimientos que escriben las tablas que lee (flujo de datos), de modo que cada ola pueda validarse contra datos ya migrados; una arista de flujo de datos que cerraría un ciclo se descarta, por lo que solo las llamadas y las referencias pueden formar un ciclo reportado
@@ -148,7 +170,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-303 pruebas distribuidas en 7 archivos que cubren la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
+352 pruebas distribuidas en 8 archivos que cubren el inicio de sesión, los roles, la gestión de usuarios, la creación y eliminación de objetos, la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
 
 ## Importación de datos
 

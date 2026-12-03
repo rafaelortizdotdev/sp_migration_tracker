@@ -93,9 +93,10 @@ def test_importer_accepts_bundled_dataset():
 def test_importer_cli_prints_one_line_error(tmp_path):
     f = tmp_path / "bad.json"
     f.write_text("{broken", encoding="utf-8")
-    env = {**os.environ, "DATABASE_URL": "sqlite:///" + str(tmp_path / "t.db").replace("\\", "/")}
+    env = {**os.environ, "DATABASE_URL": "sqlite:///" + str(tmp_path / "t.db").replace("\\", "/"),
+           "PYTHONIOENCODING": "utf-8"}  # same result whatever the console's code page
     r = subprocess.run([sys.executable, os.path.join(REPO_ROOT, "import_data.py"), str(f)],
-                       capture_output=True, text=True, env=env, cwd=str(tmp_path))
+                       capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(tmp_path))
     assert r.returncode == 1
     assert "[ERROR]" in r.stdout and "no es un JSON válido" in r.stdout
     assert "Traceback" not in r.stdout + r.stderr
@@ -126,7 +127,7 @@ def test_no_inline_click_handlers_built_from_names():
     """Names go in data-* attributes; inline onclick broke on apostrophes/backslashes."""
     html = _dashboard()
     assert "onclick=" not in html
-    assert "closest('[data-view],[data-split],[data-unsplit]')" in html
+    assert "closest('[data-view],[data-split],[data-unsplit],[data-delete]')" in html
 
 
 def test_category_filter_keeps_selection_on_reload():
@@ -253,3 +254,34 @@ def test_history_shows_sentences_not_json():
     assert "esc(historyText(h))" in html
     assert "return nodes.length ? `en ${nodes.join(' y ')}` : '';" in html
     assert "'se restauró el objeto original'" in html
+
+
+# ---- roles in the dashboard -----------------------------------------------------------
+def test_dashboard_gates_actions_by_role():
+    html = _dashboard()
+    assert "const can = role =>" in html
+    assert "!can('editor') ? `disabled title=\"Su rol" in html             # status selects for lectores
+    assert "if (data.category === 'Hybrid' && can('editor'))" in html       # split
+    assert "if (can('editor')) actions.push(`<button class=\"btn-action btn-unsplit\"" in html
+    assert "if (can('administrador'))" in html and 'data-delete="' in html  # delete
+    assert "style.display = can('editor') ? '' : 'none'" in html            # Nuevo objeto
+    assert "style.display = can('administrador') ? '' : 'none'" in html     # Usuarios tab
+
+
+def test_dashboard_has_create_delete_and_users_ui_in_spanish():
+    html = _dashboard()
+    for text in ["+ Nuevo objeto", "Crear objeto", "Eliminar objeto", "Usuarios y roles", "Crear usuario",
+                 "Cambiar contraseña", "Cerrar sesión", 'action="/logout"',
+                 "create: 'creación'", "delete: 'eliminación'", "se registró como"]:
+        assert text in html, text
+
+
+def test_dashboard_sends_expired_sessions_to_login():
+    html = _dashboard()
+    assert "if (r.status === 401) { toLogin();" in html
+    assert "await fetch(" not in html.replace("const r = await fetch(url, opts);", "")  # every call goes through apiFetch
+
+
+def test_generated_secrets_stay_out_of_git():
+    lines = open(os.path.join(REPO_ROOT, ".gitignore"), encoding="utf-8").read().splitlines()
+    assert "data/credenciales.txt" in lines and "data/clave_sesion.txt" in lines
