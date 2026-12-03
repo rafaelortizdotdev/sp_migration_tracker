@@ -1197,10 +1197,10 @@ async function loadUsers() {
         <td><select class="status-select" data-user-role="${esc(u.username)}" data-current="${esc(u.role)}">
             ${Object.keys(ROLE_ES).map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_ES[r]}</option>`).join('')}
         </select></td>
-        <td class="user-actions">
+        <td><div class="user-actions">
             <button class="btn-plain" data-user-pass="${esc(u.username)}">Cambiar contraseña</button>
             ${u.username === ME.username ? '' : `<button class="btn-plain btn-danger" data-user-delete="${esc(u.username)}">Eliminar</button>`}
-        </td>
+        </div></td>
     </tr>`).join('');
 }
 function showUserError(msg) {
