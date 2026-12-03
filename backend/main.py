@@ -4,7 +4,8 @@ Migration Tracker — FastAPI backend serving API + dashboard.
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fastapi.responses import HTMLResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.openapi.docs import get_swagger_ui_html
 from contextlib import asynccontextmanager
 import os
@@ -37,6 +38,28 @@ app = FastAPI(
 )
 
 app.add_middleware(auth.AuthMiddleware)
+
+
+def _validation_message(err: dict) -> str:
+    """One Spanish phrase per FastAPI/Pydantic validation error."""
+    loc = [str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path")]
+    field = ".".join(p for p in loc if not p.isdigit())
+    kind = err.get("type", "")
+    if kind == "json_invalid":
+        return "el cuerpo no es un JSON válido"
+    if kind == "missing":
+        return f"falta el campo «{field}»" if field else "falta el cuerpo de la petición (JSON)"
+    if not field:
+        return "el cuerpo de la petición debe ser un objeto JSON"
+    if kind.endswith("_type") or kind.endswith("_parsing"):
+        return f"el campo «{field}» tiene un tipo no válido"
+    return f"el campo «{field}» no es válido"
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    messages = list(dict.fromkeys(_validation_message(e) for e in exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": "Datos no válidos: " + "; ".join(messages) + "."})
 
 base_dir = os.path.dirname(__file__)
 

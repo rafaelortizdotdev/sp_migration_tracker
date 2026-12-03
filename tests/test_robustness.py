@@ -285,3 +285,18 @@ def test_dashboard_sends_expired_sessions_to_login():
 def test_generated_secrets_stay_out_of_git():
     lines = open(os.path.join(REPO_ROOT, ".gitignore"), encoding="utf-8").read().splitlines()
     assert "data/credenciales.txt" in lines and "data/clave_sesion.txt" in lines
+
+
+@pytest.mark.parametrize("method,path,kwargs,expected", [
+    ("post", "/api/objects", {}, "Datos no válidos: falta el cuerpo de la petición (JSON)."),
+    ("patch", "/api/objects/X/status", {"json": {}}, "Datos no válidos: falta el campo «status»."),
+    ("post", "/api/objects", {"content": "no-json", "headers": {"Content-Type": "application/json"}},
+     "Datos no válidos: el cuerpo no es un JSON válido."),
+    ("post", "/api/objects", {"json": {"object_type": 3, "name": "T"}},
+     "Datos no válidos: el campo «object_type» tiene un tipo no válido."),
+    ("post", "/api/objects", {"json": [1]}, "Datos no válidos: el cuerpo de la petición debe ser un objeto JSON."),
+])
+def test_validation_errors_are_in_spanish(method, path, kwargs, expected):
+    r = getattr(TestClient(app), method)(path, **kwargs)
+    assert r.status_code == 422
+    assert r.json() == {"detail": expected}

@@ -9,7 +9,8 @@
 - **Eliminar objeto**: elimina un objeto, su estado y sus nodos virtuales y recalcula el inventario; los nodos virtuales no se eliminan directamente (se revierte la división). El historial del objeto eliminado se conserva para auditoría, pero nunca se asocia a un objeto nuevo que reutilice su identificador
 - El historial registra creaciones y eliminaciones con el usuario que las hizo
 - `.gitignore` excluye la clave de sesión generada (`data/clave_sesion.txt`)
-- Pruebas: 352 en total (47 de usuarios y roles, 24 de creación y eliminación)
+- Los errores de validación de la API (campo faltante, tipo incorrecto, JSON inválido) también se responden en español
+- Pruebas: 357 en total (47 de usuarios y roles, 24 de creación y eliminación)
 
 ## Autenticación
 

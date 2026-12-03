@@ -67,7 +67,7 @@ tests/
   test_offline.py       -> 5 pruebas de funcionamiento sin conexión (el tablero y /docs no usan la red)
   test_auth.py          -> 47 pruebas de inicio de sesión, sesiones, roles y gestión de usuarios
   test_inventory.py     -> 24 pruebas de creación y eliminación de objetos
-  test_robustness.py    -> 35 pruebas de arranque, importador, coherencia del tablero, roles en la interfaz e interfaz en español
+  test_robustness.py    -> 40 pruebas de arranque, importador, coherencia del tablero, roles en la interfaz e interfaz en español
 data/
   lab_dataset.json      -> Conjunto de datos ficticio: 31 procedimientos, 11 vistas, 31 tablas (73 objetos)
 ```
@@ -170,7 +170,7 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-352 pruebas distribuidas en 8 archivos que cubren el inicio de sesión, los roles, la gestión de usuarios, la creación y eliminación de objetos, la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
+357 pruebas distribuidas en 8 archivos que cubren el inicio de sesión, los roles, la gestión de usuarios, la creación y eliminación de objetos, la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
 
 ## Importación de datos
 
