@@ -294,7 +294,7 @@ def test_example_database_analysis():
 def test_dashboard_tracks_schemas_and_imports_sql():
     html = client.get("/").text
     for text in ['<th data-sort="schema_name">Esquema</th>', 'id="filterSchema"', "Todos los esquemas",
-                 'id="schemaProgress"', "listos</span>", "Importar SQL", "Elegir archivos .sql",
+                 'id="schemaProgress"', "s.total === 1 ? 'listo' : 'listos'", "Importar SQL", "Elegir archivos .sql",
                  "Elegir una carpeta", "webkitdirectory", "dry_run: dryRun", "(importación)"]:
         assert text in html, text
     assert "document.getElementById('importBtn').style.display = can('editor')" in html

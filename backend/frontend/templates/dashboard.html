@@ -978,7 +978,7 @@ function renderSchemaProgress(stats) {
         const val = k === '' ? '__none__' : k;
         return `<button class="schema-chip${current === val ? ' active' : ''}" data-schema-chip="${esc(val)}"
                     title="Mostrar solo ${esc(schemaLabel(k))}">
-            <span><strong>${esc(schemaLabel(k))}</strong> · ${done} de ${s.total} listos</span>
+            <span><strong>${esc(schemaLabel(k))}</strong> · ${done} de ${s.total} ${s.total === 1 ? 'listo' : 'listos'}</span>
             <span class="mini">${segs}</span></button>`;
     }).join('');
 }
