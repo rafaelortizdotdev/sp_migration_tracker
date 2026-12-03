@@ -27,6 +27,7 @@ OBJECT_RE = re.compile(
     rf"^CREATE\s+(?:OR\s+(?:REPLACE|ALTER)\s+)?{MODIFIERS}(?P<kind>PROCEDURE|VIEW|TABLE|SCHEMA|DATABASE)\s+"
     rf"(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>{QNAME})",
     re.IGNORECASE)
+USE_OTHER_RE = re.compile(r"^USE\s+(?:ROLE|WAREHOUSE|SECONDARY\s+ROLES)\b", re.IGNORECASE)
 USE_RE = re.compile(rf"^USE\s+(?:(?P<kind>DATABASE|SCHEMA)\s+)?(?P<name>{QNAME})", re.IGNORECASE)
 TYPES = {"PROCEDURE": "procedure", "VIEW": "view", "TABLE": "table"}
 TWO_WORD_KINDS = {"FILE", "MASKING", "ROW", "NETWORK", "STORAGE", "NOTIFICATION", "API", "SECURITY",
@@ -43,7 +44,7 @@ def split_statements(text: str) -> List[Tuple[int, str]]:
     """[(line where the statement starts, statement text with its ';'), ...].
     Semicolons inside strings, quoted identifiers, $$ bodies and comments do not split."""
     out, start, i, n = [], 0, 0, len(text)
-    state = None  # None | "'" | '"' | "$$" | "--" | "/*"
+    state = None  # None | "'" | '"' | "$$" | "--" (also //) | "/*"
     while i < n:
         c = text[i]
         two = text[i:i + 2]
@@ -51,7 +52,7 @@ def split_statements(text: str) -> List[Tuple[int, str]]:
             if two == "$$":
                 state, i = "$$", i + 2
                 continue
-            if two == "--":
+            if two in ("--", "//"):
                 state, i = "--", i + 2
                 continue
             if two == "/*":
@@ -104,7 +105,7 @@ def strip_leading_comments(stmt: str) -> str:
     s = stmt
     while True:
         t = s.lstrip()
-        if t.startswith("--"):
+        if t.startswith("--") or t.startswith("//"):
             nl = t.find("\n")
             s = "" if nl < 0 else t[nl + 1:]
         elif t.startswith("/*"):
@@ -154,6 +155,9 @@ def parse_sql(text: str, filename: str, report: SqlReport) -> List[dict]:
     for line, stmt in split_statements(text.lstrip("﻿")):
         report.statements += 1
         where = f"{filename}:{line}"
+        if USE_OTHER_RE.match(stmt):  # USE ROLE / USE WAREHOUSE do not change the schema
+            report.other += 1
+            continue
         use = USE_RE.match(stmt)
         if use:
             parts = _parts(use.group("name"))

@@ -163,6 +163,35 @@ def test_duplicates_in_the_input_keep_the_first():
     assert "(X INT)" in _obj("A")["ddl"]
 
 
+def test_same_name_of_another_type_is_reported_not_hidden():
+    res = _import({"a.sql": proc("DW.X", "SELECT 1;") + "\nCREATE TABLE DW.X (Y INT);"}).json()["result"]
+    assert res["imported"] == 1 and res["conflicts"] == ["DW.X (tabla)"] and res["duplicates"] == []
+    again = _import({"b.sql": "CREATE TABLE DW.X (Y INT);"}).json()["result"]
+    assert again["existing"] == [] and again["conflicts"] == ["DW.X (tabla)"]
+
+
+def test_rename_carries_the_virtual_nodes():
+    _import({"a.sql": "CREATE TABLE STG.T (X INT);\n"
+                      + proc("STG.HIJO", "INSERT INTO T SELECT 1;") + "\n"
+                      + proc("STG.CARGAR", "CALL HIJO();\nINSERT INTO T SELECT 2;")})
+    assert client.post("/api/nodes/CARGAR/split", json={}).status_code == 200
+    _import({"b.sql": proc("DW.CARGAR", "SELECT 1;")})
+    names = {o["name"] for o in client.get("/api/objects").json()}
+    assert {"STG.CARGAR_ORCH", "STG.CARGAR_LOGIC", "DW.CARGAR"} <= names
+    assert "CARGAR_ORCH" not in names
+    assert ("STG.CARGAR_ORCH", "calls", "HIJO") in _edges()
+    assert client.post("/api/nodes/STG.CARGAR/unsplit", json={}).status_code == 200
+    assert {"STG.CARGAR", "DW.CARGAR"} <= {o["name"] for o in client.get("/api/objects").json()}
+
+
+def test_clusters_keep_same_named_tables_of_two_schemas_apart():
+    _import({"a.sql": "CREATE TABLE STG.VENTAS (X INT);\nCREATE TABLE DW.VENTAS (X INT);\n"
+                      + proc("STG.LOAD_S", "INSERT INTO VENTAS SELECT 1;") + "\n"
+                      + proc("DW.LOAD_D", "INSERT INTO VENTAS SELECT 2;")})
+    clusters = client.get("/api/clusters").json()
+    assert clusters.get("STG.VENTAS") == ["LOAD_S"] and clusters.get("DW.VENTAS") == ["LOAD_D"]
+
+
 def test_dashboard_can_create_the_same_name_in_another_schema():
     client.post("/api/objects", json={"object_type": "table", "name": "VENTAS", "schema_name": "DW"})
     r = client.post("/api/objects", json={"object_type": "table", "name": "VENTAS", "schema_name": "STG"})
@@ -271,4 +300,5 @@ def test_dashboard_tracks_schemas_and_imports_sql():
     assert "document.getElementById('importBtn').style.display = can('editor')" in html
     # target tables are shown as the object they resolve to (STG.VENTAS), escaped
     assert "${esc(refList(o.target_tables, o.schema_name)) || '-'}" in html
+    assert "ya hay un objeto de otro tipo con el mismo esquema y nombre" in html
     assert "refList(data.dependencies, data.schema_name)" in html

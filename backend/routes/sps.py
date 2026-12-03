@@ -467,7 +467,8 @@ async def get_clusters(db: Session = Depends(get_db)):
         if obj.name in connected:
             continue
         targets = _json_load(obj.target_tables)
-        primary = targets[0] if targets else "STANDALONE"
+        # the table it writes, as resolved (STG.VENTAS and DW.VENTAS are different groups)
+        primary = (resolver.resolve(targets[0], obj.schema_name) or targets[0]) if targets else "STANDALONE"
         if primary not in clusters:
             clusters[primary] = []
         clusters[primary].append(obj.name)

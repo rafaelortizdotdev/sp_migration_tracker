@@ -89,8 +89,8 @@ tests/
   test_auth.py          -> 48 pruebas de inicio de sesión, sesiones, roles y gestión de usuarios
   test_inventory.py     -> 24 pruebas de creación y eliminación de objetos
   test_robustness.py    -> 40 pruebas de arranque, importador, coherencia del tablero, roles en la interfaz e interfaz en español
-  test_schemas.py       -> 29 pruebas de esquemas: nombres repetidos, resolución de referencias, importación y filtros
-  test_sql_files.py     -> 21 pruebas de lectura de scripts .sql (división, tipos de objeto, contexto de esquema, codificación)
+  test_schemas.py       -> 32 pruebas de esquemas: nombres repetidos, resolución de referencias, importación y filtros
+  test_sql_files.py     -> 23 pruebas de lectura de scripts .sql (división, tipos de objeto, contexto de esquema, codificación)
 data/
   lab_dataset.json      -> Conjunto de datos ficticio: 31 procedimientos, 11 vistas, 31 tablas (73 objetos)
 ejemplos/
@@ -196,12 +196,12 @@ pip install pytest httpx2
 python -m pytest tests/ -v
 ```
 
-408 pruebas distribuidas en 10 archivos que cubren el inicio de sesión, la importación de scripts .sql, los esquemas, los roles, la gestión de usuarios, la creación y eliminación de objetos, la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
+413 pruebas distribuidas en 10 archivos que cubren el inicio de sesión, la importación de scripts .sql, los esquemas, los roles, la gestión de usuarios, la creación y eliminación de objetos, la clasificación del analizador, los endpoints de la API, la división virtual, las olas de migración, el historial de cambios, los campos de lenguaje y de objetos heredados, el funcionamiento sin conexión y la robustez del arranque.
 
 ## Importación de datos
 
 Acepta scripts SQL o JSON:
-- **Archivo `.sql` o carpeta** (se recorren las subcarpetas en orden alfabético): se importan `CREATE [OR REPLACE] PROCEDURE`, `VIEW` (también `SECURE` y `MATERIALIZED`) y `TABLE` (también `TRANSIENT`, `TEMPORARY`, `DYNAMIC`). El esquema sale del nombre calificado o del último `USE SCHEMA`/`USE BASE.ESQUEMA`/`CREATE SCHEMA` del mismo archivo. Los demás `CREATE` (funciones, stages, secuencias, ...) se cuentan como no incluidos y el resto de sentencias se ignora. El cuerpo de un procedimiento debe ir entre `$$`; si no, se avisa y se omite. Los archivos se leen como UTF-8 o, si no lo son, como Windows-1252 (con aviso)
+- **Archivo `.sql` o carpeta** (se recorren las subcarpetas en orden alfabético): se importan `CREATE [OR REPLACE] PROCEDURE`, `VIEW` (también `SECURE` y `MATERIALIZED`) y `TABLE` (también `TRANSIENT`, `TEMPORARY`, `DYNAMIC`). El esquema sale del nombre calificado o del último `USE SCHEMA`/`USE BASE.ESQUEMA`/`CREATE SCHEMA` del mismo archivo (`USE ROLE` y `USE WAREHOUSE` no lo cambian). Se reconocen los comentarios `--`, `//` y `/* */`. Los demás `CREATE` (funciones, stages, secuencias, ...) se cuentan como no incluidos y el resto de sentencias se ignora. El cuerpo de un procedimiento debe ir entre `$$`; si no, se avisa y se omite. Los archivos se leen como UTF-8 o, si no lo son, como Windows-1252 (con aviso)
 - **JSON multiobjeto**: `[{name, object_type, ddl, schema_name}, ...]`
 - **JSON de SP heredado**: `[{sp_name, ddl, status}, ...]` (compatible con versiones anteriores)
 
@@ -211,7 +211,7 @@ python import_data.py path/to/script.sql
 python import_data.py path/to/carpeta
 ```
 
-Los objetos que ya existen (mismo esquema y nombre) se omiten, por lo que importar dos veces no duplica nada. El informe muestra lo importado por tipo y por esquema, los cambios de nombre por esquemas repetidos y lo que no se incluyó.
+Los objetos que ya existen (mismo esquema, nombre y tipo) se omiten, por lo que importar dos veces no duplica nada. Un objeto con el mismo esquema y nombre que otro de distinto tipo (por ejemplo, una tabla y un procedimiento) no se importa y se avisa en el informe. El informe muestra lo importado por tipo y por esquema, los cambios de nombre por esquemas repetidos y lo que no se incluyó.
 
 ## Tecnologías utilizadas
 

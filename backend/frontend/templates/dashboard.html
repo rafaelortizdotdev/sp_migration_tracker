@@ -1301,6 +1301,7 @@ function importSummaryHtml(data, done) {
     ];
     if (r.renamed.length) parts.push(`<div class="import-note">El mismo nombre aparece en varios esquemas; se guardan con su esquema: ${esc(r.renamed.join(', '))}</div>`);
     if (r.existing.length) parts.push(`<div class="import-note">Ya estaban en el inventario (se omiten): ${esc(r.existing.slice(0, 15).join(', '))}${r.existing.length > 15 ? ' …' : ''}</div>`);
+    if ((r.conflicts || []).length) parts.push(`<div class="import-note">No se importan porque ya hay un objeto de otro tipo con el mismo esquema y nombre: ${esc(r.conflicts.join(', '))}</div>`);
     if (r.duplicates.length) parts.push(`<div class="import-note">Repetidos en los archivos (se conserva el primero): ${esc(r.duplicates.join(', '))}</div>`);
     if (notIncluded) parts.push(`<div class="import-note">No se incluyen (no son tablas, vistas ni procedimientos): ${notIncluded}</div>`);
     if (q.other_statements) parts.push(`<div class="import-note">Otras sentencias no importadas (GRANT, INSERT, ALTER, …): ${q.other_statements}</div>`);

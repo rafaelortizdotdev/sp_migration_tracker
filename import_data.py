@@ -145,6 +145,9 @@ def print_report(report: dict, sql: dict = None) -> None:
     if len(schemas) > 1 or (schemas and "(sin esquema)" not in schemas):
         print("     Por esquema: " + ", ".join(f"{k} {v}" for k, v in schemas.items()))
     print(f"     Omitidos (ya existían): {len(report['existing'])}")
+    if report.get("conflicts"):
+        print("     [AVISO] No importados, ya hay un objeto de otro tipo con el mismo esquema y nombre: "
+              + ", ".join(report["conflicts"][:10]) + (" ..." if len(report["conflicts"]) > 10 else ""))
     if report["duplicates"]:
         print(f"     Repetidos en la entrada (se conservó el primero): {', '.join(report['duplicates'][:10])}"
               + (" ..." if len(report["duplicates"]) > 10 else ""))

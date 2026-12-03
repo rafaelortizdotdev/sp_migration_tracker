@@ -10,9 +10,12 @@
 - Las referencias se resuelven por esquema: un nombre simple compartido por varios esquemas apunta al del mismo esquema que quien lo usa; un nombre calificado nunca apunta a otro esquema. Se aplica a llamadas, lecturas, escrituras, olas, grafo, grupos y referencias a objetos heredados; **Escribe en** y el visor muestran el nombre resuelto (y ahora se escapan)
 - Analizador: un `BEGIN ... END` de Snowflake Scripting ya no oculta la primera sentencia; `SELECT ... INTO :variable` ya no cuenta la variable como tabla; `COPY INTO` e `INSERT OVERWRITE INTO` se reconocen como escrituras (`COPY INTO @stage` no)
 - `ejemplos/base_tienda/`: script inventado de una base de datos con cuatro esquemas y 21 objetos para demostrar la importación
-- Conjunto de datos de ejemplo: el análisis (objetos, categorías, aristas, olas, división) no cambia
+- Los grupos de la pestaña Flujos se agrupan por la tabla resuelta: `STG.VENTAS` y `DW.VENTAS` forman grupos distintos, y cada grupo lleva el nombre del objeto del inventario
+- Lectura de scripts: `USE ROLE`/`USE WAREHOUSE` ya no borran el esquema en curso; se reconocen los comentarios `//`
+- Un objeto con el mismo esquema y nombre que otro de distinto tipo no se importa y se informa como conflicto (antes se informaba como "ya existía"); al renombrar un objeto dividido también se renombran sus nodos virtuales
+- Conjunto de datos de ejemplo: el análisis (objetos, categorías, aristas, olas, división) no cambia; los grupos de Flujos tienen los mismos miembros y ahora se rotulan con el nombre del objeto (`FACT_SALES` en lugar de `DW.FACT_SALES`)
 - Verificado en Chrome, Firefox y WebKit, en escritorio y en teléfono: importar la carpeta, vista previa, confirmación, fichas y filtro de esquema, historial "(importación)", olas con nombres calificados, reimportación sin duplicados
-- Pruebas: 408 en total (29 de esquemas, 21 de lectura de scripts .sql)
+- Pruebas: 413 en total (32 de esquemas, 23 de lectura de scripts .sql)
 
 ## Usuarios, roles, creación y eliminación de objetos
 

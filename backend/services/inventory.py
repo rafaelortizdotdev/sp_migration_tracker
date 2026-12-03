@@ -96,40 +96,47 @@ def plan_names(db: Session, records: list) -> tuple:
     """Decide the stored name of each new record.
 
     records: dicts with object_type, name (bare), schema_name, ddl.
-    Returns (accepted, skipped) where accepted records gain "stored_name" and skipped
-    ones gain "skip_reason" ("exists" or "duplicate").
+    Returns (accepted, skipped, renames). Accepted records gain "stored_name"; skipped
+    ones gain "skip_reason": "exists" (same schema, name and type already stored),
+    "duplicate" (repeated in the input) or "conflict" (the schema and name belong to an
+    object of another type). renames: (id, old stored name, new stored name).
     A name that exists in more than one schema (counting existing objects) is stored
     as SCHEMA.NAME; existing objects keep their stored names.
     """
-    existing = db.query(SourceObject.name, SourceObject.schema_name).all()
+    existing = db.query(SourceObject.id, SourceObject.name, SourceObject.schema_name,
+                        SourceObject.object_type).all()
     taken = {n.upper() for (n,) in db.query(VirtualNode.name).all()}
-    taken |= {n.upper() for n, _ in existing}
-    known = {_identity(bare_name(n, s), s) for n, s in existing}
+    taken |= {n.upper() for _, n, _, _ in existing}
+    known = {}
+    for _, n, s, t in existing:
+        known.setdefault(_identity(bare_name(n, s), s), t)
 
     schemas_of = defaultdict(set)
-    for n, s in existing:
+    for _, n, s, _ in existing:
         k, b = _identity(bare_name(n, s), s)
         schemas_of[b].add(k)
-    seen, accepted, skipped = set(), [], []
+    seen, accepted, skipped = {}, [], []
     for r in records:
         ident = _identity(r["name"], r.get("schema_name", ""))
         if ident in known:
-            skipped.append({**r, "skip_reason": "exists"})
+            same = known[ident] == r.get("object_type")
+            skipped.append({**r, "skip_reason": "exists" if same else "conflict"})
         elif ident in seen:
-            skipped.append({**r, "skip_reason": "duplicate"})
+            same = seen[ident] == r.get("object_type")
+            skipped.append({**r, "skip_reason": "duplicate" if same else "conflict"})
         else:
-            seen.add(ident)
+            seen[ident] = r.get("object_type")
             schemas_of[ident[1]].add(ident[0])
             accepted.append(r)
     # Existing objects whose name now exists in another schema become SCHEMA.NAME too,
     # so a plain name is only ever stored when it is unique.
     renames = []
-    for n, s in existing:
+    for oid, n, s, _ in existing:
         key, bare = _identity(bare_name(n, s), s)
         if key and len(schemas_of[bare]) > 1 and split_ref(n) != [key, bare]:
             new = f"{key}.{bare_name(n, s)}"
             if new.upper() not in taken:
-                renames.append((n, new))
+                renames.append((oid, n, new))
                 taken.discard(n.upper())
                 taken.add(new.upper())
     for r in accepted:
@@ -137,8 +144,8 @@ def plan_names(db: Session, records: list) -> tuple:
         stored = r["name"]
         if len(schemas_of[bare]) > 1 and key:
             stored = f"{key}.{r['name']}"
-        if stored.upper() in taken:
-            skipped.append({**r, "skip_reason": "exists"})
+        if stored.upper() in taken:  # e.g. the name of a virtual node
+            skipped.append({**r, "skip_reason": "conflict"})
             continue
         taken.add(stored.upper())
         r["stored_name"] = stored
@@ -147,9 +154,13 @@ def plan_names(db: Session, records: list) -> tuple:
 
 
 def _apply_renames(db: Session, renames: list, user: Optional[str]) -> None:
-    for old, new in renames:
-        obj = db.query(SourceObject).filter(SourceObject.name == old).first()
+    for oid, old, new in renames:
+        obj = db.get(SourceObject, oid)
         obj.name = new
+        # virtual nodes of a split object carry its name (X_ORCH, X_LOGIC)
+        for vn in db.query(VirtualNode).filter(VirtualNode.parent_object_id == oid).all():
+            if vn.name.startswith(old + "_"):
+                vn.name = new + vn.name[len(old):]
         db.add(ChangeLog(action="rename", entity_type="source_object", entity_id=obj.id,
                          old_state=old, new_state=new, user=user))
     db.flush()
@@ -232,8 +243,8 @@ def import_records(db: Session, records: list, user: Optional[str] = None, dry_r
     _apply_renames(db, renames, user)
     objs = [_add(db, r, user, "import") for r in accepted]
     renamed = sorted([r["stored_name"] for r in accepted if r["stored_name"] != r["name"]]
-                     + [new for _, new in renames])
-    if objs:
+                     + [new for _, _, new in renames])
+    if objs or renames:
         reanalyze_all(db)
         _log_creations(db, objs, user)
 
@@ -248,6 +259,8 @@ def import_records(db: Session, records: list, user: Optional[str] = None, dry_r
         "renamed": renamed,
         "existing": sorted(_label(r) for r in skipped if r["skip_reason"] == "exists"),
         "duplicates": sorted(_label(r) for r in skipped if r["skip_reason"] == "duplicate"),
+        "conflicts": sorted(f"{_label(r)} ({TYPE_ES.get(r['object_type'], r['object_type'])})"
+                            for r in skipped if r["skip_reason"] == "conflict"),
         "invalid": invalid,
         "dry_run": dry_run,
     }
@@ -256,6 +269,9 @@ def import_records(db: Session, records: list, user: Optional[str] = None, dry_r
     else:
         db.commit()
     return report
+
+
+TYPE_ES = {"procedure": "procedimiento", "view": "vista", "table": "tabla"}
 
 
 def _label(r: dict) -> str:

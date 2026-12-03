@@ -63,6 +63,23 @@ def test_use_and_create_schema_set_the_context():
         ("STG", "A"), ("DW", "B"), ("", "C"), ("RPT", "D"), ("PUBLIC", "E")]
 
 
+def test_use_role_and_warehouse_keep_the_schema():
+    recs, report = _parse("USE SCHEMA DW;\nUSE ROLE ANALISTA;\nUSE WAREHOUSE WH_CARGA;\n"
+                          "USE SECONDARY ROLES ALL;\nCREATE TABLE A (X INT);")
+    assert [(r["schema_name"], r["name"]) for r in recs] == [("DW", "A")]
+    assert report.other == 3
+
+
+def test_double_slash_comments():
+    text = ("USE SCHEMA DW;\n// it's a comment; with a quote\nCREATE VIEW V1 AS SELECT 1 AS X;\n"
+            "CREATE VIEW V2 AS SELECT 'http://x;y' AS U; // trailing; comment\n"
+            "CREATE PROCEDURE P() RETURNS STRING LANGUAGE JAVASCRIPT AS $$ // js; comment\nreturn 'a'; $$;")
+    recs, _ = _parse(text)
+    assert [(r["schema_name"], r["name"]) for r in recs] == [("DW", "V1"), ("DW", "V2"), ("DW", "P")]
+    assert "http://x;y" in recs[1]["ddl"] and "// js; comment" in recs[2]["ddl"]
+    assert recs[0]["ddl"].startswith("CREATE VIEW V1")
+
+
 def test_context_does_not_carry_across_files(tmp_path):
     (tmp_path / "a.sql").write_text("USE SCHEMA STG;\nCREATE TABLE A (X INT);", encoding="utf-8")
     (tmp_path / "b.sql").write_text("CREATE TABLE B (X INT);", encoding="utf-8")
