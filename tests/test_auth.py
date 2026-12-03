@@ -300,3 +300,10 @@ def test_password_with_colons_and_accents(monkeypatch):
     c.post("/api/users", json={"username": "maria", "password": "año:2026:ñ", "role": "lector"}, headers=ANA)
     assert c.get("/api/me", headers=_basic("maria", "año:2026:ñ")).status_code == 200
     assert c.get("/api/me", headers=_basic("maria", "año")).status_code == 401
+
+
+def test_sql_import_needs_editor():
+    body = {"files": [{"name": "a.sql", "content": "CREATE TABLE DW.T_ROL (X INT);"}], "dry_run": True}
+    assert _client().post("/api/import", json=body, headers=LEO).status_code == 403
+    assert _client().post("/api/import", json=body, headers=EVA).json()["result"]["imported"] == 1
+    assert _client().post("/api/import", json=body).status_code == 401

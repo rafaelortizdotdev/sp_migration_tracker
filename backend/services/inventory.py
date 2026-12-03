@@ -1,19 +1,24 @@
 """
-Create and delete inventory objects from the application.
+Create, import and delete inventory objects.
 
 Adding or removing an object changes other objects' analysis (who calls whom,
 how many callers a procedure has, which objects reference legacy ones), so
 after every change the whole inventory is re-analyzed exactly as the importer
 does. Migration status, split state and history are kept.
+
+Objects are identified by schema and name (see names.py): the same name may
+exist in several schemas, and those objects are stored as SCHEMA.NAME.
 """
 import json
 import re
-from typing import Optional
+from collections import Counter, defaultdict
+from typing import Iterable, Optional
 
 from sqlalchemy.orm import Session
 
 from backend.models import ChangeLog, MigrationState, SourceObject, VirtualNode
 from backend.services.analyzer import SQLAnalyzer
+from backend.services.names import NameResolver, bare_name, schema_key, split_ref
 
 OBJECT_TYPES = ("procedure", "view", "table")
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -26,10 +31,10 @@ class InventoryError(ValueError):
         self.status = status
 
 
-def _analyze(obj: SourceObject, proc_names: list, called_by: int) -> dict:
+def _analyze(obj: SourceObject, procs: NameResolver, called_by: int) -> dict:
     ddl = obj.ddl or ""
     if obj.object_type == "procedure":
-        return SQLAnalyzer.analyze_procedure(obj.name, ddl, proc_names, called_by, obj.schema_name or "")
+        return SQLAnalyzer.analyze_procedure(obj.name, ddl, procs, called_by, obj.schema_name or "")
     if obj.object_type == "view":
         return SQLAnalyzer.analyze_view(obj.name, ddl, obj.schema_name or "")
     return SQLAnalyzer.analyze_table(obj.name, ddl, obj.schema_name or "")
@@ -39,15 +44,15 @@ def reanalyze_all(db: Session) -> None:
     """Re-run the importer's analysis over every object, in place."""
     objects = db.query(SourceObject).all()
     procs = [o for o in objects if o.object_type == "procedure"]
-    proc_names = [p.name for p in procs]
-    called_by = {n: 0 for n in proc_names}
+    proc_resolver = NameResolver((p.name, p.schema_name) for p in procs)
+    called_by = {p.name: 0 for p in procs}
     for p in procs:
-        for callee in SQLAnalyzer.extract_calls(p.ddl or "", proc_names):
+        for callee in SQLAnalyzer.extract_calls(p.ddl or "", proc_resolver, p.schema_name or ""):
             if callee in called_by:
                 called_by[callee] += 1
 
     for o in objects:
-        a = _analyze(o, proc_names, called_by.get(o.name, 0))
+        a = _analyze(o, proc_resolver, called_by.get(o.name, 0))
         o.category, o.reason, o.loc = a["category"], a["reason"], a["loc"]
         o.calls = json.dumps(a.get("calls", []))
         o.called_by = a.get("called_by", 0)
@@ -61,12 +66,14 @@ def reanalyze_all(db: Session) -> None:
         o.legacy_reason = a.get("legacy_reason")
         o.references_legacy = False
 
-    legacy = {o.name.upper() for o in objects if o.is_legacy}
-    for o in objects:
-        if o.is_legacy or not legacy:
-            continue
-        refs = json.loads(o.dependencies) + json.loads(o.calls) + json.loads(o.target_tables)
-        o.references_legacy = any(r.split(".")[-1].strip('"').upper() in legacy for r in refs)
+    legacy = {o.name for o in objects if o.is_legacy}
+    if legacy:
+        resolver = NameResolver((o.name, o.schema_name) for o in objects)
+        for o in objects:
+            if o.is_legacy:
+                continue
+            refs = json.loads(o.dependencies) + json.loads(o.calls) + json.loads(o.target_tables)
+            o.references_legacy = any(resolver.resolve(r, o.schema_name) in legacy for r in refs)
 
     # split procedures: their virtual nodes inherit the parent's current calls/targets
     by_id = {o.id: o for o in objects}
@@ -80,6 +87,94 @@ def reanalyze_all(db: Session) -> None:
             vn.inherited_tables = parent.target_tables
 
 
+# ---- naming -----------------------------------------------------------------------------
+def _identity(name: str, schema_name: str) -> tuple:
+    return schema_key(schema_name), split_ref(name)[-1]
+
+
+def plan_names(db: Session, records: list) -> tuple:
+    """Decide the stored name of each new record.
+
+    records: dicts with object_type, name (bare), schema_name, ddl.
+    Returns (accepted, skipped) where accepted records gain "stored_name" and skipped
+    ones gain "skip_reason" ("exists" or "duplicate").
+    A name that exists in more than one schema (counting existing objects) is stored
+    as SCHEMA.NAME; existing objects keep their stored names.
+    """
+    existing = db.query(SourceObject.name, SourceObject.schema_name).all()
+    taken = {n.upper() for (n,) in db.query(VirtualNode.name).all()}
+    taken |= {n.upper() for n, _ in existing}
+    known = {_identity(bare_name(n, s), s) for n, s in existing}
+
+    schemas_of = defaultdict(set)
+    for n, s in existing:
+        k, b = _identity(bare_name(n, s), s)
+        schemas_of[b].add(k)
+    seen, accepted, skipped = set(), [], []
+    for r in records:
+        ident = _identity(r["name"], r.get("schema_name", ""))
+        if ident in known:
+            skipped.append({**r, "skip_reason": "exists"})
+        elif ident in seen:
+            skipped.append({**r, "skip_reason": "duplicate"})
+        else:
+            seen.add(ident)
+            schemas_of[ident[1]].add(ident[0])
+            accepted.append(r)
+    # Existing objects whose name now exists in another schema become SCHEMA.NAME too,
+    # so a plain name is only ever stored when it is unique.
+    renames = []
+    for n, s in existing:
+        key, bare = _identity(bare_name(n, s), s)
+        if key and len(schemas_of[bare]) > 1 and split_ref(n) != [key, bare]:
+            new = f"{key}.{bare_name(n, s)}"
+            if new.upper() not in taken:
+                renames.append((n, new))
+                taken.discard(n.upper())
+                taken.add(new.upper())
+    for r in accepted:
+        key, bare = _identity(r["name"], r.get("schema_name", ""))
+        stored = r["name"]
+        if len(schemas_of[bare]) > 1 and key:
+            stored = f"{key}.{r['name']}"
+        if stored.upper() in taken:
+            skipped.append({**r, "skip_reason": "exists"})
+            continue
+        taken.add(stored.upper())
+        r["stored_name"] = stored
+    accepted = [r for r in accepted if "stored_name" in r]
+    return accepted, skipped, renames
+
+
+def _apply_renames(db: Session, renames: list, user: Optional[str]) -> None:
+    for old, new in renames:
+        obj = db.query(SourceObject).filter(SourceObject.name == old).first()
+        obj.name = new
+        db.add(ChangeLog(action="rename", entity_type="source_object", entity_id=obj.id,
+                         old_state=old, new_state=new, user=user))
+    db.flush()
+
+
+def _add(db: Session, r: dict, user: Optional[str], source: str) -> SourceObject:
+    obj = SourceObject(name=r["stored_name"], object_type=r["object_type"], schema_name=r.get("schema_name", ""),
+                       ddl=r.get("ddl", "") or "", category="Unknown", reason="", loc=0, calls="[]",
+                       called_by=0, target_tables="[]", dependencies="[]", source_hash="")
+    db.add(obj)
+    db.flush()
+    db.add(MigrationState(source_object_id=obj.id, status="Not Started", updated_by=user))
+    obj._log_source = source
+    return obj
+
+
+def _log_creations(db: Session, objs: Iterable[SourceObject], user: Optional[str]) -> None:
+    for obj in objs:
+        db.add(ChangeLog(action="create", entity_type="source_object", entity_id=obj.id, old_state=None,
+                         new_state=json.dumps({"object_type": obj.object_type, "category": obj.category,
+                                               "source": getattr(obj, "_log_source", "app")}),
+                         user=user))
+
+
+# ---- create one object (dashboard) ---------------------------------------------------------
 def create_object(db: Session, object_type: str, name: str, schema_name: Optional[str],
                   ddl: Optional[str], user: Optional[str]) -> SourceObject:
     name = (name or "").strip()
@@ -95,27 +190,80 @@ def create_object(db: Session, object_type: str, name: str, schema_name: Optiona
         raise InventoryError("Los procedimientos y las vistas necesitan su código de definición (DDL).", 422)
     if len(ddl) > MAX_DDL:
         raise InventoryError("El código de definición supera los 2 MB.", 422)
-    upper = name.upper()
-    taken = {n.upper() for (n,) in db.query(SourceObject.name).all()}
-    taken |= {n.upper() for (n,) in db.query(VirtualNode.name).all()}
-    if upper in taken:
-        raise InventoryError(f"Ya existe un objeto llamado {name}.", 409)
 
-    obj = SourceObject(name=name, object_type=object_type, schema_name=schema_name, ddl=ddl,
-                       category="Unknown", reason="", loc=0, calls="[]", called_by=0,
-                       target_tables="[]", dependencies="[]", source_hash="")
-    db.add(obj)
-    db.flush()
-    db.add(MigrationState(source_object_id=obj.id, status="Not Started", updated_by=user))
+    record = {"object_type": object_type, "name": name, "schema_name": schema_name, "ddl": ddl}
+    accepted, _, renames = plan_names(db, [record])
+    if not accepted or _clashes_without_schema(db, name, schema_name):
+        where = f" en el esquema {schema_name}" if schema_name else ""
+        raise InventoryError(f"Ya existe un objeto llamado {name}{where}.", 409)
+    _apply_renames(db, renames, user)
+    obj = _add(db, accepted[0], user, "app")
     reanalyze_all(db)
-    db.add(ChangeLog(action="create", entity_type="source_object", entity_id=obj.id,
-                     old_state=None, new_state=json.dumps({"object_type": object_type, "category": obj.category}),
-                     user=user))
+    _log_creations(db, [obj], user)
     db.commit()
     db.refresh(obj)
     return obj
 
 
+def _clashes_without_schema(db: Session, name: str, schema_name: str) -> bool:
+    """A name without a schema cannot be told apart from the same name in any schema."""
+    bare = name.upper()
+    rows = db.query(SourceObject.name, SourceObject.schema_name).all()
+    same = [(n, s) for n, s in rows if split_ref(bare_name(n, s))[-1] == bare]
+    return bool(same) and (not schema_name or any(not schema_key(s) for _, s in same))
+
+
+# ---- import many objects (CLI and dashboard) -------------------------------------------------
+def import_records(db: Session, records: list, user: Optional[str] = None, dry_run: bool = False) -> dict:
+    """Add records, re-analyze once and report. With dry_run nothing is written."""
+    clean = []
+    invalid = 0
+    for r in records:
+        t = r.get("object_type")
+        n = (r.get("name") or "").strip()
+        if t not in OBJECT_TYPES or not n or len(n) > 255 or len(r.get("ddl") or "") > MAX_DDL:
+            invalid += 1
+            continue
+        schema = (r.get("schema_name") or "").strip()
+        if not schema and "." in n:  # "DW.VENTAS" given as the name
+            schema, n = n.rsplit(".", 1)
+        clean.append({"object_type": t, "name": n, "schema_name": schema, "ddl": r.get("ddl") or ""})
+    accepted, skipped, renames = plan_names(db, clean)
+    _apply_renames(db, renames, user)
+    objs = [_add(db, r, user, "import") for r in accepted]
+    renamed = sorted([r["stored_name"] for r in accepted if r["stored_name"] != r["name"]]
+                     + [new for _, new in renames])
+    if objs:
+        reanalyze_all(db)
+        _log_creations(db, objs, user)
+
+    by_type = Counter(o.object_type for o in objs)
+    by_schema = Counter(schema_key(o.schema_name) or "" for o in objs)
+    by_category = Counter(o.category for o in objs)
+    report = {
+        "imported": len(objs),
+        "by_type": dict(by_type),
+        "by_schema": dict(sorted(by_schema.items())),
+        "by_category": dict(by_category),
+        "renamed": renamed,
+        "existing": sorted(_label(r) for r in skipped if r["skip_reason"] == "exists"),
+        "duplicates": sorted(_label(r) for r in skipped if r["skip_reason"] == "duplicate"),
+        "invalid": invalid,
+        "dry_run": dry_run,
+    }
+    if dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return report
+
+
+def _label(r: dict) -> str:
+    key = schema_key(r.get("schema_name"))
+    return f"{key}.{r['name']}" if key else r["name"]
+
+
+# ---- delete --------------------------------------------------------------------------------
 def delete_object(db: Session, name: str, user: Optional[str]) -> dict:
     obj = db.query(SourceObject).filter(SourceObject.name == name).first()
     if not obj:
@@ -132,7 +280,7 @@ def delete_object(db: Session, name: str, user: Optional[str]) -> dict:
         .update({ChangeLog.entity_type: "deleted_object"}, synchronize_session=False)
     db.add(ChangeLog(action="delete", entity_type="deleted_object", entity_id=obj.id,
                      old_state=json.dumps({"name": obj.name, "object_type": obj.object_type,
-                                           "category": obj.category}),
+                                           "schema_name": obj.schema_name or "", "category": obj.category}),
                      new_state=None, user=user))
     db.delete(obj)
     db.flush()

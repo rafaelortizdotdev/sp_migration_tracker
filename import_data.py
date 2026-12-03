@@ -1,9 +1,11 @@
 """
 Import script — load Snowflake objects (procedures, views, tables) into the database.
 
-Supports two JSON formats:
-  1. Legacy SP format: [{sp_name, ddl, status}, ...]
-  2. Multi-object format: [{name, object_type, ddl, schema_name?}, ...]
+Accepts:
+  - a folder of .sql files, or one .sql file (for example a whole database script):
+    python import_data.py ruta/a/carpeta
+  - JSON, multi-object format: [{name, object_type, ddl, schema_name?}, ...]
+  - JSON, legacy SP format: [{sp_name, ddl, status}, ...]
 """
 import json
 import os
@@ -14,6 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from backend.database import SessionLocal, engine, Base
 from backend.models import SourceObject, MigrationState
 from backend.services.analyzer import SQLAnalyzer
+from backend.services.inventory import import_records
+from backend.services.sql_files import SqlReadError, read_path
 
 
 class ImportFileError(ValueError):
@@ -119,109 +123,61 @@ def _import_legacy_sps(data: list):
 
 
 def _import_multi_object(data: list):
-    """Import multi-object format: procedures, views, tables."""
-    # Separate by type
-    procedures = [d for d in data if d.get("object_type") == "procedure"]
-    views = [d for d in data if d.get("object_type") == "view"]
-    tables = [d for d in data if d.get("object_type") == "table"]
-
-    all_proc_names = [p["name"] for p in procedures]
-
-    # Build call graph
-    proc_calls = {}
-    for p in procedures:
-        ddl = p.get("ddl", "") or ""
-        proc_calls[p["name"]] = SQLAnalyzer.extract_calls(ddl, all_proc_names)
-
-    called_by = {n: 0 for n in all_proc_names}
-    for caller, callees in proc_calls.items():
-        for callee in callees:
-            if callee in called_by:
-                called_by[callee] += 1
-
+    """Import multi-object format: procedures, views, tables (schema-aware)."""
     db = SessionLocal()
-    counts = {"procedure": 0, "view": 0, "table": 0, "skipped": 0}
-
     try:
-        for p in procedures:
-            name = p["name"]
-            if db.query(SourceObject).filter(SourceObject.name == name, SourceObject.object_type == "procedure").first():
-                counts["skipped"] += 1
-                continue
-            analysis = SQLAnalyzer.analyze_procedure(
-                name, p.get("ddl", ""), all_proc_names,
-                called_by.get(name, 0), p.get("schema_name", ""),
-            )
-            _insert_object(db, analysis)
-            counts["procedure"] += 1
-
-        for v in views:
-            name = v["name"]
-            if db.query(SourceObject).filter(SourceObject.name == name, SourceObject.object_type == "view").first():
-                counts["skipped"] += 1
-                continue
-            analysis = SQLAnalyzer.analyze_view(name, v.get("ddl", ""), v.get("schema_name", ""))
-            _insert_object(db, analysis)
-            counts["view"] += 1
-
-        for t in tables:
-            name = t["name"]
-            if db.query(SourceObject).filter(SourceObject.name == name, SourceObject.object_type == "table").first():
-                counts["skipped"] += 1
-                continue
-            analysis = SQLAnalyzer.analyze_table(name, t.get("ddl", ""), t.get("schema_name", ""))
-            _insert_object(db, analysis)
-            counts["table"] += 1
-
-        # Second pass: flag objects that reference legacy objects
-        legacy_names = set()
-        for obj in db.query(SourceObject).filter(SourceObject.is_legacy == True).all():
-            legacy_names.add(obj.name.upper())
-        if legacy_names:
-            for obj in db.query(SourceObject).filter(SourceObject.is_legacy == False).all():
-                deps = json.loads(obj.dependencies) if obj.dependencies else []
-                calls_list = json.loads(obj.calls) if obj.calls else []
-                targets = json.loads(obj.target_tables) if obj.target_tables else []
-                for ref in deps + calls_list + targets:
-                    if ref.split(".")[-1].strip('"').upper() in legacy_names:
-                        obj.references_legacy = True
-                        break
-
-        db.commit()
-        print(f"\n[OK] Importados: {counts['procedure']} procedimientos, {counts['view']} vistas, {counts['table']} tablas")
-        print(f"     Omitidos (ya existían): {counts['skipped']}")
+        report = import_records(db, data)
     except Exception as e:
         db.rollback()
         print(f"\n[ERROR] {e}")
         raise
     finally:
         db.close()
+    print_report(report)
+    return report
 
 
-def _insert_object(db, analysis: dict):
-    obj = SourceObject(
-        name=analysis["name"],
-        object_type=analysis["object_type"],
-        schema_name=analysis.get("schema_name", ""),
-        ddl=analysis.get("ddl", ""),
-        category=analysis["category"],
-        reason=analysis["reason"],
-        loc=analysis["loc"],
-        calls=json.dumps(analysis.get("calls", [])),
-        called_by=analysis.get("called_by", 0),
-        target_tables=json.dumps(analysis.get("target_tables", [])),
-        dependencies=json.dumps(analysis.get("dependencies", [])),
-        source_hash=analysis.get("source_hash", ""),
-        language=analysis.get("language"),
-        has_dynamic_sql=analysis.get("has_dynamic_sql", False),
-        parse_method=analysis.get("parse_method"),
-        is_legacy=analysis.get("is_legacy", False),
-        legacy_reason=analysis.get("legacy_reason"),
-        references_legacy=analysis.get("references_legacy", False),
-    )
-    db.add(obj)
-    db.flush()
-    db.add(MigrationState(source_object_id=obj.id, status="Not Started"))
+def print_report(report: dict, sql: dict = None) -> None:
+    t = report["by_type"]
+    print(f"\n[OK] Importados: {t.get('procedure', 0)} procedimientos, {t.get('view', 0)} vistas, "
+          f"{t.get('table', 0)} tablas")
+    schemas = {k or "(sin esquema)": v for k, v in report["by_schema"].items()}
+    if len(schemas) > 1 or (schemas and "(sin esquema)" not in schemas):
+        print("     Por esquema: " + ", ".join(f"{k} {v}" for k, v in schemas.items()))
+    print(f"     Omitidos (ya existían): {len(report['existing'])}")
+    if report["duplicates"]:
+        print(f"     Repetidos en la entrada (se conservó el primero): {', '.join(report['duplicates'][:10])}"
+              + (" ..." if len(report["duplicates"]) > 10 else ""))
+    if report["renamed"]:
+        print(f"     Nombres repetidos en varios esquemas, guardados con su esquema: "
+              f"{', '.join(report['renamed'][:10])}" + (" ..." if len(report["renamed"]) > 10 else ""))
+    if report["invalid"]:
+        print(f"     Registros no válidos (sin nombre o tipo): {report['invalid']}")
+    if sql:
+        print(f"     Archivos leídos: {sql['files']}; sentencias: {sql['statements']}")
+        if sql["not_included"]:
+            print("     Tipos no incluidos: " + ", ".join(f"{v} {k}" for k, v in sql["not_included"].items()))
+        if sql["other_statements"]:
+            print(f"     Otras sentencias (GRANT, INSERT, ALTER, ...) no importadas: {sql['other_statements']}")
+        for w in sql["warnings"]:
+            print(f"     [AVISO] {w}")
+
+
+def import_sql(path: str):
+    """Import a .sql file or every .sql file under a folder."""
+    try:
+        records, sql_report = read_path(path)
+    except SqlReadError as e:
+        raise ImportFileError(str(e))
+    Base.metadata.create_all(bind=engine)
+    print(f"Se leyeron {sql_report.files} archivos SQL de {path}: {len(records)} objetos")
+    db = SessionLocal()
+    try:
+        report = import_records(db, records)
+    finally:
+        db.close()
+    print_report(report, sql_report.as_dict())
+    return report
 
 
 if __name__ == "__main__":
@@ -230,7 +186,10 @@ if __name__ == "__main__":
         print(f"[ERROR] No se encontró el archivo: {path}")
         sys.exit(1)
     try:
-        import_from_json(path)
+        if os.path.isdir(path) or path.lower().endswith(".sql"):
+            import_sql(path)
+        else:
+            import_from_json(path)
     except ImportFileError as e:
         print(f"[ERROR] {e}")
         sys.exit(1)

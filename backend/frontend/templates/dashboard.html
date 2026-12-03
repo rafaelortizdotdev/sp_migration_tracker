@@ -500,6 +500,29 @@
             font-size: 13px;
         }
 
+        /* Per-schema progress */
+        .schema-progress { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .schema-chip {
+            display: flex; flex-direction: column; gap: 4px; min-width: 120px; padding: 6px 10px;
+            background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+            font-size: 12px; color: var(--text-muted); cursor: pointer; text-align: left;
+        }
+        .schema-chip strong { color: var(--text); }
+        .schema-chip.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+        .schema-chip .mini { height: 4px; background: var(--surface2); border-radius: 2px; overflow: hidden; display: flex; }
+        .schema-chip .mini span { height: 100%; }
+        .schema-cell { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+
+        /* SQL import */
+        .import-pickers { display: flex; gap: 8px; flex-wrap: wrap; }
+        .import-pickers input { display: none; }
+        .import-summary { font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+        .import-summary table { border-collapse: collapse; width: 100%; }
+        .import-summary td { padding: 4px 8px; border-bottom: 1px solid var(--surface2); }
+        .import-summary td:last-child { text-align: right; font-weight: 600; }
+        .import-note { font-size: 12px; color: var(--text-muted); }
+        .import-warn { font-size: 12px; color: var(--orange); }
+
         /* User box, buttons and forms */
         .user-box { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); }
         .user-box strong { color: var(--text); }
@@ -558,6 +581,7 @@
 <div class="progress-wrap">
     <div class="progress-bar" id="progressBar"></div>
     <div class="progress-legend" id="progressLegend"></div>
+    <div class="schema-progress" id="schemaProgress"></div>
 </div>
 
 <div class="tabs">
@@ -587,7 +611,9 @@
             <option value="Blocked">Bloqueado</option>
             <option value="Deprecated">Obsoleto</option>
         </select>
+        <select id="filterSchema"></select>
         <span class="filter-count" id="filterCount"></span>
+        <button class="btn-plain" id="importBtn" style="display:none">Importar SQL</button>
         <button class="btn-primary" id="newObjectBtn" style="display:none">+ Nuevo objeto</button>
     </div>
     <div style="overflow-x: auto;">
@@ -595,6 +621,7 @@
         <thead>
             <tr>
                 <th data-sort="name">Nombre</th>
+                <th data-sort="schema_name">Esquema</th>
                 <th data-sort="object_type">Tipo</th>
                 <th data-sort="category">Categoría</th>
                 <th data-sort="language">Lenguaje</th>
@@ -671,6 +698,36 @@
         <thead><tr><th>Usuario</th><th>Rol</th><th>Acciones</th></tr></thead>
         <tbody id="usersBody"></tbody>
     </table>
+    </div>
+</div>
+
+<!-- SQL Import Modal -->
+<div class="modal-overlay" id="importModal">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Importar SQL</h3>
+            <button class="modal-close" type="button" data-close-import aria-label="Cerrar">&times;</button>
+        </div>
+        <div class="form-body">
+            <div class="import-note">
+                Elija archivos <code>.sql</code> o una carpeta completa (por ejemplo, el script de una base de datos).
+                Se importan las sentencias <code>CREATE PROCEDURE</code>, <code>CREATE VIEW</code> y
+                <code>CREATE TABLE</code>; el esquema sale del nombre calificado (<code>DW.VENTAS</code>) o de
+                <code>USE SCHEMA</code>. Primero verá una vista previa; nada se guarda hasta confirmar.
+            </div>
+            <div class="import-pickers">
+                <label class="btn-primary" for="importFiles">Elegir archivos .sql</label>
+                <input type="file" id="importFiles" accept=".sql" multiple>
+                <label class="btn-plain" for="importFolder" id="importFolderLabel">Elegir una carpeta</label>
+                <input type="file" id="importFolder" webkitdirectory multiple>
+            </div>
+            <div class="import-summary" id="importSummary"></div>
+            <div class="form-error" id="importError" style="display:none"></div>
+        </div>
+        <div class="form-actions">
+            <button class="btn-plain" type="button" data-close-import>Cancelar</button>
+            <button class="btn-primary" type="button" id="importConfirm" style="display:none">Importar</button>
+        </div>
     </div>
 </div>
 
@@ -774,7 +831,7 @@ const CAT_ES = {
 const TYPE_ES = {procedure: 'procedimiento', view: 'vista', table: 'tabla'};
 const TYPE_ES_PLURAL = {procedure: 'procedimientos', view: 'vistas', table: 'tablas'};
 const ACTION_ES = {status_change: 'cambio de estado', split: 'división', unsplit: 'reversión de división',
-                   create: 'creación', delete: 'eliminación'};
+                   create: 'creación', delete: 'eliminación', rename: 'cambio de nombre'};
 const ROLE_ES = {lector: 'Lector', editor: 'Editor', administrador: 'Administrador'};
 const ROLE_RANK = {lector: 0, editor: 1, administrador: 2};
 const roleLabel = r => ROLE_ES[r] || r || 'sin rol';
@@ -795,11 +852,23 @@ function historyText(h) {
     if (h.action === 'unsplit') return 'se restauró el objeto original';
     if (h.action === 'create') {
         const st = parse(h.new_state) || {};
-        return `se registró como ${typeLabel(st.object_type || '')}`;
+        return `se registró como ${typeLabel(st.object_type || '')}${st.source === 'import' ? ' (importación)' : ''}`;
     }
     return (h.old_state ? statusLabel(h.old_state) + ' → ' : '') + statusLabel(h.new_state || '');
 }
 const clusterLabel = t => t === 'STANDALONE' ? 'sin tabla destino' : t;
+// 'LAB_DB.DW' -> 'DW' (the server compares schemas by their last segment)
+const schemaKey = s => (s || '').split('.').pop().replace(/"/g, '').toUpperCase();
+const schemaLabel = k => k || 'sin esquema';
+// A table name as written in the SQL ("VENTAS") shown as the inventory object it points to:
+// when several schemas have that name, the object in the writer's own schema ("STG.VENTAS").
+function refLabel(ref, schema) {
+    const parts = String(ref).replace(/"/g, '').toUpperCase().split('.');
+    const byUpper = new Map(allObjects.map(o => [o.name.toUpperCase(), o.name]));
+    const want = parts.length === 1 ? schemaKey(schema) + '.' + parts[0] : parts.slice(-2).join('.');
+    return byUpper.get(want) || ref;
+}
+const refList = (refs, schema) => (refs || []).map(r => refLabel(r, schema)).join(', ');
 
 let allObjects = [];
 let sortCol = 'name';
@@ -842,6 +911,7 @@ async function loadMe() {
            <form method="post" action="/logout"><button class="btn-plain" type="submit">Cerrar sesión</button></form>`
         : '';
     document.getElementById('newObjectBtn').style.display = can('editor') ? '' : 'none';
+    document.getElementById('importBtn').style.display = can('editor') ? '' : 'none';
     document.getElementById('usersTabBtn').style.display = can('administrador') ? '' : 'none';
 }
 
@@ -862,7 +932,7 @@ async function init() {
         ]);
     } catch (err) {
         document.getElementById('inventoryBody').innerHTML =
-            `<tr><td colspan="9" style="color:var(--red);padding:24px;text-align:center">
+            `<tr><td colspan="10" style="color:var(--red);padding:24px;text-align:center">
             No se pudieron cargar los datos: ${err.message}</td></tr>`;
         return;
     }
@@ -870,6 +940,7 @@ async function init() {
     renderHeader(stats);
     renderProgress(stats);
     populateCategoryFilter(stats);
+    populateSchemaFilter(stats);
     renderInventory();
     try { renderPipelines(objects, edges, clusters); } catch(e) { console.error('Pipelines:', e); }
     try { renderWaves(waves); } catch(e) { console.error('Waves:', e); }
@@ -894,7 +965,26 @@ function renderHeader(stats) {
     ).join('') + `<span><strong>${stats.total}</strong> en total</span>`;
 }
 
+function renderSchemaProgress(stats) {
+    _lastStats = stats;
+    const el = document.getElementById('schemaProgress');
+    const schemas = Object.entries(stats.by_schema || {});
+    if (schemas.length < 2) { el.innerHTML = ''; return; }
+    const current = document.getElementById('filterSchema').value;
+    el.innerHTML = schemas.map(([k, s]) => {
+        const done = (s.by_status['Migrated'] || 0) + (s.by_status['Deprecated'] || 0);
+        const segs = STATUSES.filter(st => s.by_status[st]).map(st =>
+            `<span style="width:${(s.by_status[st] / s.total * 100).toFixed(1)}%;background:${STATUS_COLORS[st]}"></span>`).join('');
+        const val = k === '' ? '__none__' : k;
+        return `<button class="schema-chip${current === val ? ' active' : ''}" data-schema-chip="${esc(val)}"
+                    title="Mostrar solo ${esc(schemaLabel(k))}">
+            <span><strong>${esc(schemaLabel(k))}</strong> · ${done} de ${s.total} listos</span>
+            <span class="mini">${segs}</span></button>`;
+    }).join('');
+}
+
 function renderProgress(stats) {
+    renderSchemaProgress(stats);
     const bar = document.getElementById('progressBar');
     const legend = document.getElementById('progressLegend');
     const total = stats.total || 1;
@@ -918,12 +1008,26 @@ function populateCategoryFilter(stats) {
     sel.value = cats.includes(previous) ? previous : '';
 }
 
+function populateSchemaFilter(stats) {
+    const sel = document.getElementById('filterSchema');
+    const previous = sel.value;
+    const keys = Object.keys(stats.by_schema || {}).sort();
+    const values = keys.map(k => k === '' ? '__none__' : k);
+    sel.innerHTML = '<option value="">Todos los esquemas</option>' +
+        keys.map((k, i) => `<option value="${esc(values[i])}">${esc(schemaLabel(k))}</option>`).join('');
+    sel.value = values.includes(previous) ? previous : '';
+    sel.style.display = keys.length > 1 ? '' : 'none';
+    renderSchemaProgress(stats);
+}
+
 function getFilteredObjects() {
     const search = document.getElementById('searchInput').value.toLowerCase();
     const type = document.getElementById('filterType').value;
     const cat = document.getElementById('filterCategory').value;
     const status = document.getElementById('filterStatus').value;
+    const schema = document.getElementById('filterSchema').value;
     return allObjects.filter(o => {
+        if (schema && schemaKey(o.schema_name) !== (schema === '__none__' ? '' : schema)) return false;
         if (search && !o.name.toLowerCase().includes(search)) return false;
         if (type && o.object_type !== type) return false;
         if (cat && o.category !== cat) return false;
@@ -943,7 +1047,8 @@ function typeBadgeClass(t) {
 function renderInventory() {
     const filtered = getFilteredObjects();
     filtered.sort((a, b) => {
-        const shown = (o) => sortCol === 'category' ? catLabel(o.category)
+        const shown = (o) => sortCol === 'schema_name' ? schemaKey(o.schema_name)
+            : sortCol === 'category' ? catLabel(o.category)
             : sortCol === 'object_type' ? typeLabel(o.object_type) : (o[sortCol] ?? '');
         let va = shown(a), vb = shown(b);
         if (typeof va === 'string') va = va.toLowerCase();
@@ -957,7 +1062,7 @@ function renderInventory() {
 
     const tbody = document.getElementById('inventoryBody');
     if (!filtered.length) {
-        tbody.innerHTML = `<tr><td colspan="9" style="color:var(--text-muted);padding:24px;text-align:center">${
+        tbody.innerHTML = `<tr><td colspan="10" style="color:var(--text-muted);padding:24px;text-align:center">${
             allObjects.length ? 'Ningún objeto coincide con los filtros.'
                               : 'No hay objetos cargados. Ejecute <code>python import_data.py</code> y recargue la página.'}</td></tr>`;
         return;
@@ -970,12 +1075,13 @@ function renderInventory() {
         const langHtml = o.language ? `<span class="lang-badge lang-${o.language}">${langLabel(o.language)}</span>` : '-';
         return `<tr>
             <td style="font-weight:500">${esc(o.name)}</td>
+            <td class="schema-cell">${esc(schemaKey(o.schema_name)) || '-'}</td>
             <td><span class="${typeBadgeClass(o.object_type)}">${typeLabel(o.object_type)}</span></td>
             <td><span class="${catBadgeClass(o.category)}">${esc(catLabel(o.category))}</span></td>
             <td>${langHtml}</td>
             <td>${flags.join(' ') || '-'}</td>
             <td style="font-size:11px;color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-                title="${esc((o.target_tables||[]).join(', '))}">${(o.target_tables||[]).join(', ') || '-'}</td>
+                title="${esc(refList(o.target_tables, o.schema_name))}">${esc(refList(o.target_tables, o.schema_name)) || '-'}</td>
             <td>${o.loc}</td>
             <td>
                 <select class="status-select" data-name="${esc(o.name)}" onchange="updateStatus(this)"
@@ -1011,6 +1117,19 @@ document.getElementById('searchInput').addEventListener('input', renderInventory
 document.getElementById('filterType').addEventListener('change', renderInventory);
 document.getElementById('filterCategory').addEventListener('change', renderInventory);
 document.getElementById('filterStatus').addEventListener('change', renderInventory);
+let _lastStats = null;
+document.getElementById('filterSchema').addEventListener('change', () => {
+    renderInventory();
+    if (_lastStats) renderSchemaProgress(_lastStats);
+});
+document.getElementById('schemaProgress').addEventListener('click', e => {
+    const chip = e.target.closest('[data-schema-chip]');
+    if (!chip) return;
+    const sel = document.getElementById('filterSchema');
+    sel.value = sel.value === chip.dataset.schemaChip ? '' : chip.dataset.schemaChip;
+    sel.dispatchEvent(new Event('change'));
+    document.querySelector('.tab[data-tab=inventory]').click();
+});
 
 // ---- Status update ----
 async function updateStatus(sel) {
@@ -1065,8 +1184,8 @@ async function viewCode(name) {
             ${data.reason ? `<span>Motivo: <strong>${esc(data.reason)}</strong></span>` : ''}
             ${data.parse_method ? `<span>Análisis: <strong>${esc(PARSE_ES[data.parse_method] || data.parse_method)}</strong></span>` : ''}
             <span>Líneas: <strong>${data.loc}</strong></span>
-            <span>Escribe en: <strong>${esc((data.target_tables||[]).join(', ')||'ninguna')}</strong></span>
-            <span>Lee de: <strong>${esc((data.dependencies||[]).join(', ')||'ninguna')}</strong></span>
+            <span>Escribe en: <strong>${esc(refList(data.target_tables, data.schema_name)||'ninguna')}</strong></span>
+            <span>Lee de: <strong>${esc(refList(data.dependencies, data.schema_name)||'ninguna')}</strong></span>
             ${flags.length ? '<span>' + flags.join(' ') + '</span>' : ''}
         `;
 
@@ -1145,6 +1264,82 @@ async function deleteObject(name) {
     document.getElementById('codeModal').classList.remove('open');
     await init();
 }
+
+// ---- SQL import ----
+let _importFiles = [];
+function openImport() {
+    _importFiles = [];
+    document.getElementById('importSummary').innerHTML = '';
+    document.getElementById('importError').style.display = 'none';
+    document.getElementById('importConfirm').style.display = 'none';
+    document.getElementById('importFiles').value = '';
+    document.getElementById('importFolder').value = '';
+    // Folder picking is not available on every browser (for example iOS)
+    document.getElementById('importFolderLabel').style.display =
+        'webkitdirectory' in document.createElement('input') ? '' : 'none';
+    document.getElementById('importModal').classList.add('open');
+}
+function closeImport() { document.getElementById('importModal').classList.remove('open'); }
+document.getElementById('importBtn').addEventListener('click', openImport);
+document.querySelectorAll('[data-close-import]').forEach(b => b.addEventListener('click', closeImport));
+document.getElementById('importModal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeImport();
+});
+
+function importSummaryHtml(data, done) {
+    const r = data.result, q = data.sql;
+    const t = r.by_type || {};
+    const rows = [
+        ['Archivos leídos', q.files], ['Sentencias', q.statements],
+        [TYPE_ES_PLURAL.procedure, t.procedure || 0], [TYPE_ES_PLURAL.view, t.view || 0], [TYPE_ES_PLURAL.table, t.table || 0],
+    ].map(([k, v]) => `<tr><td>${esc(k.charAt(0).toUpperCase() + k.slice(1))}</td><td>${v}</td></tr>`).join('');
+    const schemas = Object.entries(r.by_schema || {}).map(([k, v]) => `${esc(schemaLabel(k))} ${v}`).join(', ');
+    const notIncluded = Object.entries(q.not_included || {}).map(([k, v]) => `${v} ${esc(k)}`).join(', ');
+    const parts = [
+        `<div><strong>${done ? 'Se importaron' : 'Se importarán'} ${plural(r.imported, 'objeto')}</strong>${schemas ? ' — por esquema: ' + schemas : ''}</div>`,
+        `<table>${rows}</table>`,
+    ];
+    if (r.renamed.length) parts.push(`<div class="import-note">El mismo nombre aparece en varios esquemas; se guardan con su esquema: ${esc(r.renamed.join(', '))}</div>`);
+    if (r.existing.length) parts.push(`<div class="import-note">Ya estaban en el inventario (se omiten): ${esc(r.existing.slice(0, 15).join(', '))}${r.existing.length > 15 ? ' …' : ''}</div>`);
+    if (r.duplicates.length) parts.push(`<div class="import-note">Repetidos en los archivos (se conserva el primero): ${esc(r.duplicates.join(', '))}</div>`);
+    if (notIncluded) parts.push(`<div class="import-note">No se incluyen (no son tablas, vistas ni procedimientos): ${notIncluded}</div>`);
+    if (q.other_statements) parts.push(`<div class="import-note">Otras sentencias no importadas (GRANT, INSERT, ALTER, …): ${q.other_statements}</div>`);
+    if ((data.ignored_files || []).length) parts.push(`<div class="import-note">Archivos que no son .sql (ignorados): ${(data.ignored_files).length}</div>`);
+    (q.warnings || []).forEach(w => parts.push(`<div class="import-warn">Aviso: ${esc(w)}</div>`));
+    return parts.join('');
+}
+
+async function sendImport(dryRun) {
+    const errEl = document.getElementById('importError');
+    const confirmBtn = document.getElementById('importConfirm');
+    errEl.style.display = 'none';
+    confirmBtn.disabled = true;
+    try {
+        const data = await apiSend('POST', `${API}/import`, {files: _importFiles, dry_run: dryRun});
+        document.getElementById('importSummary').innerHTML = importSummaryHtml(data, !dryRun);
+        if (dryRun) {
+            confirmBtn.textContent = `Importar ${plural(data.result.imported, 'objeto')}`;
+            confirmBtn.style.display = data.result.imported ? '' : 'none';
+        } else {
+            confirmBtn.style.display = 'none';
+            await init();
+        }
+    } catch (err) {
+        errEl.textContent = `No se pudo ${dryRun ? 'leer' : 'importar'}: ${err.message}`;
+        errEl.style.display = 'block';
+    } finally { confirmBtn.disabled = false; }
+}
+
+async function pickImportFiles(input) {
+    const chosen = [...input.files];
+    if (!chosen.length) return;
+    document.getElementById('importSummary').innerHTML = `<div class="import-note">Leyendo ${plural(chosen.length, 'archivo')}…</div>`;
+    _importFiles = await Promise.all(chosen.map(async f => ({name: f.webkitRelativePath || f.name, content: await f.text()})));
+    await sendImport(true);
+}
+document.getElementById('importFiles').addEventListener('change', e => pickImportFiles(e.target));
+document.getElementById('importFolder').addEventListener('change', e => pickImportFiles(e.target));
+document.getElementById('importConfirm').addEventListener('click', () => sendImport(false));
 
 // ---- New object ----
 function openNewObject() {
@@ -1272,6 +1467,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
         document.getElementById('codeModal').classList.remove('open');
         closeNewObject();
+        closeImport();
     }
 });
 document.getElementById('codeModal').addEventListener('click', e => {

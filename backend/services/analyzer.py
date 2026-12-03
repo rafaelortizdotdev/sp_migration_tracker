@@ -34,9 +34,21 @@ class SQLAnalyzer:
     # Parsing helpers
     # -------------------------------------------------------------------
 
+    # Statements that write the first table they name (COPY INTO <table> loads it)
+    _WRITE_TYPES = (exp.Insert, exp.Merge, exp.Update, exp.Delete, exp.Drop, exp.TruncateTable, exp.Copy)
+
+    # BEGIN that opens a block (not BEGIN TRANSACTION / BEGIN WORK / BEGIN;)
+    _BLOCK_BEGIN = re.compile(r"\bBEGIN\b(?!\s*;|\s+(?:TRANSACTION|WORK|NAME)\b)", re.IGNORECASE)
+    # Snowflake Scripting variable targets: SELECT a, b INTO :x, :y FROM ...
+    _INTO_VARIABLES = re.compile(r"\bINTO\s+:\w+(?:\s*,\s*:\w+)*", re.IGNORECASE)
+
     @staticmethod
     def _safe_parse(ddl: str) -> List[exp.Expression]:
-        """Parse DDL tolerantly — returns whatever sqlglot can handle."""
+        """Parse DDL tolerantly — returns whatever sqlglot can handle.
+        A Snowflake Scripting block's BEGIN is ended on its own, otherwise sqlglot reads
+        'BEGIN <first statement>' as a transaction and the first statement is lost."""
+        ddl = SQLAnalyzer._BLOCK_BEGIN.sub("BEGIN;", ddl)
+        ddl = SQLAnalyzer._INTO_VARIABLES.sub(" ", ddl)  # SELECT ... INTO :var assigns, writes no table
         try:
             return sqlglot.parse(ddl, dialect=DIALECT, error_level=sqlglot.ErrorLevel.IGNORE)
         except Exception:
@@ -132,8 +144,7 @@ class SQLAnalyzer:
                 n = keep(table)
                 if n and n.split(".")[-1] not in cte_names:
                     reads.add(n)
-            for node in stmt.find_all(exp.Insert, exp.Merge, exp.Update,
-                                      exp.Delete, exp.Drop, exp.TruncateTable):
+            for node in stmt.find_all(*cls._WRITE_TYPES):
                 tgt = node.find(exp.Table)
                 n = keep(tgt) if tgt else None
                 if n:
@@ -206,7 +217,7 @@ class SQLAnalyzer:
         body = cls._strip_comments(cls._extract_body_sql(ddl))
         stmts = cls._safe_parse(body)
 
-        write_types = (exp.Insert, exp.Merge, exp.Update, exp.Delete, exp.Drop, exp.TruncateTable)
+        write_types = cls._WRITE_TYPES
 
         for stmt in stmts:
             if stmt is None:
@@ -244,7 +255,7 @@ class SQLAnalyzer:
         parts.append(table.name.upper())
         result = ".".join(parts)
         skip = {"DUAL", "VALUES", "RESULT_SCAN", "TABLE", "INFORMATION_SCHEMA", "SET", ""}
-        if result in skip or result.startswith("$"):
+        if result in skip or result.startswith(("$", "@")):
             return None
         if not all(parts):
             return None  # e.g. DW.INNER: the keyword is lost and only "DW." remains
@@ -272,9 +283,9 @@ class SQLAnalyzer:
         return bool(cls._CALL_WORD.search(cls._mask_non_call_strings(code)))
 
     @classmethod
-    def extract_calls(cls, ddl: str, known_names: List[str]) -> List[str]:
-        """Extract CALL references, resolved against the known inventory.
-        Uses exact match only — no substring matching."""
+    def extract_calls(cls, ddl: str, known_names, from_schema: str = "") -> List[str]:
+        """Extract CALL references, resolved against the known inventory: a list of
+        procedure names or a NameResolver (schema-aware). Exact matches only."""
         raw: Set[str] = set()
         body = cls._extract_body_sql(ddl)
         is_js = cls.detect_language(ddl) == "javascript"
@@ -296,15 +307,12 @@ class SQLAnalyzer:
                         raw.add(cmd.expression.name.upper() if hasattr(cmd.expression, 'name') else str(cmd.expression).split('(')[0].strip().upper())
         # Regex fallback on comment-stripped body
         for m in re.finditer(r'\bCALL\s+([A-Za-z0-9_."]+)', body, re.IGNORECASE):
-            name = m.group(1).split(".")[-1].strip('"').upper()
-            raw.add(name)
+            raw.add(m.group(1))  # qualified as written: the schema picks the procedure
 
-        known_upper = {n.upper(): n for n in known_names}
-        resolved = []
-        for name in raw:
-            if name in known_upper:
-                resolved.append(known_upper[name])
-        return sorted(set(resolved))
+        from backend.services.names import NameResolver
+        resolver = known_names if isinstance(known_names, NameResolver) else NameResolver.from_names(known_names)
+        resolved = {resolver.resolve(r, from_schema) for r in raw}
+        return sorted(n for n in resolved if n)
 
     # -------------------------------------------------------------------
     # View-specific: extract source query dependencies
@@ -496,8 +504,7 @@ class SQLAnalyzer:
                         n = cls._normalize_table(table)
                         if n and n.split(".")[-1] not in cte_names:
                             read_tables.add(n)
-                    for node in stmt.find_all(exp.Insert, exp.Merge, exp.Update,
-                                              exp.Delete, exp.Drop, exp.TruncateTable):
+                    for node in stmt.find_all(*cls._WRITE_TYPES):
                         tgt = node.find(exp.Table)
                         if tgt:
                             n = cls._normalize_table(tgt)
@@ -528,7 +535,7 @@ class SQLAnalyzer:
             stmts = cls._safe_parse(body)
             parse_method = "ast" if any(s is not None for s in stmts) else "regex"
 
-        calls = cls.extract_calls(ddl, all_names)
+        calls = cls.extract_calls(ddl, all_names, schema_name)
         category, reason = cls.classify_procedure(
             name, ddl, len(calls), called_by_count,
             moves_data=bool(target_tables and dependencies))
@@ -623,7 +630,8 @@ class SQLAnalyzer:
     @staticmethod
     def _regex_extract_targets(ddl: str) -> Set[str]:
         patterns = [
-            r'INSERT\s+INTO\s+([a-zA-Z0-9_."]+)',
+            r'INSERT\s+(?:OVERWRITE\s+)?INTO\s+([a-zA-Z0-9_."]+)',
+            r'COPY\s+INTO\s+([a-zA-Z0-9_."]+)',
             r'MERGE\s+INTO\s+([a-zA-Z0-9_."]+)',
             r'UPDATE\s+([a-zA-Z0-9_."]+)\s+SET\b',
             r'DELETE\s+FROM\s+([a-zA-Z0-9_."]+)',
@@ -664,7 +672,8 @@ class SQLAnalyzer:
         INSERT/UPDATE/DELETE so the clauses inside MERGE are not double-counted."""
         count = len(re.findall(r'\bMERGE\s+INTO\b', body, re.IGNORECASE))
         body_no_merge = re.sub(r'\bMERGE\s+INTO\b.*?;', '', body, flags=re.IGNORECASE | re.DOTALL)
-        for op in [r"\bINSERT\s+INTO\b", r"\bUPDATE\s+(?!SET\b)\w", r"\bDELETE\s+FROM\b",
+        for op in [r"\bINSERT\s+(?:OVERWRITE\s+)?INTO\b", r"\bCOPY\s+INTO\s+(?!@)",
+                   r"\bUPDATE\s+(?!SET\b)\w", r"\bDELETE\s+FROM\b",
                     r"\bTRUNCATE\b", r"\bCREATE\s+(?:OR\s+REPLACE\s+)?TABLE\b"]:
             count += len(re.findall(op, body_no_merge, re.IGNORECASE))
         return count

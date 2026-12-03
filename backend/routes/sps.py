@@ -13,6 +13,7 @@ from backend.database import get_db
 from backend.services.analyzer import SQLAnalyzer
 from backend.auth import current_user, require
 from backend.services.inventory import InventoryError, create_object, delete_object
+from backend.services.names import NameResolver, schema_key
 from collections import defaultdict, deque
 from backend.models import SourceObject, MigrationState, VirtualNode, ChangeLog
 
@@ -62,6 +63,7 @@ class StatsResponse(BaseModel):
     by_type: dict
     by_category: dict
     by_status: dict
+    by_schema: dict = {}
 
 
 def _utc_iso(ts: Optional[datetime]) -> Optional[str]:
@@ -117,17 +119,24 @@ def _virtual_rows(db: Session) -> list:
     ).all()
 
 
-def _split_redirects(vns: list) -> dict:
-    """Upper-cased name of each split parent -> its orchestrator node, so references to
-    the hidden parent (e.g. a CALL from another procedure) resolve to what replaced it."""
-    return {parent.name.upper(): vn.name for vn, parent in vns if vn.node_type == "orchestrator"}
-
-
 _is_call_line = SQLAnalyzer.is_call_line  # code CALLs only: not CALLER, not text in messages
 
 
-def _clean(ref: str) -> str:
-    return ref.split(".")[-1].strip('"').upper()
+class _Targets:
+    """Resolves references to the nodes shown in the graph and waves: inventory objects,
+    with a split procedure replaced by its orchestrator node."""
+
+    def __init__(self, db: Session, vns: list):
+        self.resolver = NameResolver(db.query(SourceObject.name, SourceObject.schema_name).all())
+        self.redirects = {parent.name: vn.name for vn, parent in vns if vn.node_type == "orchestrator"}
+
+    def get(self, ref: str, from_schema: Optional[str], allowed) -> Optional[str]:
+        name = self.resolver.resolve(ref, from_schema)
+        name = self.redirects.get(name, name)
+        return name if name in allowed else None
+
+    def key(self, ref: str, from_schema: Optional[str]) -> str:
+        return self.resolver.key(ref, from_schema)
 
 
 _VN_KIND = {"orchestrator": "orquestador", "logic": "de lógica"}
@@ -173,15 +182,17 @@ def _virtual_detail(db: Session, name: str) -> Optional[dict]:
 
 
 @router.get("/objects", response_model=List[ObjectResponse], summary="Listar objetos",
-            description="Filtros opcionales: object_type, category, status, search (por nombre).")
+            description="Filtros opcionales: object_type, category, status, schema, search (por nombre).")
 async def list_objects(
     object_type: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     include_hidden: bool = Query(False),
+    schema: Optional[str] = Query(None, description="Esquema (por ejemplo DW); vacío = objetos sin esquema"),
     db: Session = Depends(get_db),
 ):
+    want_schema = None if schema is None else schema_key(schema)
     query = db.query(SourceObject, MigrationState).outerjoin(
         MigrationState, SourceObject.id == MigrationState.source_object_id
     )
@@ -202,6 +213,8 @@ async def list_objects(
         status_val = state.status if state else "Not Started"
         if status and status_val != status:
             continue
+        if want_schema is not None and schema_key(obj.schema_name) != want_schema:
+            continue
         items.append(_obj_to_dict(obj, status_val))
 
     # Merge virtual nodes — apply the same filters
@@ -219,6 +232,8 @@ async def list_objects(
         if status and vn_status != status:
             continue
         if search and search.lower() not in vn.name.lower():
+            continue
+        if want_schema is not None and schema_key(parent.schema_name) != want_schema:
             continue
         detail = _virtual_detail(db, vn.name)
         detail.pop("ddl")
@@ -364,6 +379,12 @@ async def get_stats(db: Session = Depends(get_db)):
     by_type: dict = {}
     by_category: dict = {}
     by_status: dict = {}
+    by_schema: dict = {}
+
+    def count_schema(schema_name, st):
+        entry = by_schema.setdefault(schema_key(schema_name), {"total": 0, "by_status": {}})
+        entry["total"] += 1
+        entry["by_status"][st] = entry["by_status"].get(st, 0) + 1
 
     for obj in objects:
         t = obj.object_type or "unknown"
@@ -374,6 +395,7 @@ async def get_stats(db: Session = Depends(get_db)):
 
         st = statuses.get(obj.id, "Not Started")
         by_status[st] = by_status.get(st, 0) + 1
+        count_schema(obj.schema_name, st)
 
     # Virtual nodes stand in for their hidden parent, so counts match the inventory rows.
     vns = _virtual_rows(db)
@@ -383,8 +405,10 @@ async def get_stats(db: Session = Depends(get_db)):
         cat = vn.node_type.capitalize() if vn.node_type else "Unknown"
         by_category[cat] = by_category.get(cat, 0) + 1
         by_status["Not Started"] = by_status.get("Not Started", 0) + 1
+        count_schema(parent.schema_name, "Not Started")
 
-    return {"total": len(objects) + len(vns), "by_type": by_type, "by_category": by_category, "by_status": by_status}
+    return {"total": len(objects) + len(vns), "by_type": by_type, "by_category": by_category,
+            "by_status": by_status, "by_schema": dict(sorted(by_schema.items()))}
 
 
 @router.get("/edges", summary="Aristas del grafo (llamadas, lecturas y escrituras)")
@@ -393,43 +417,27 @@ async def get_edges(db: Session = Depends(get_db)):
     hidden_ids = _hidden_ids(db)
     objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
     vns = _virtual_rows(db)
-    name_map = {**_split_redirects(vns), **{o.name.upper(): o.name for o in objects}}
+    targets = _Targets(db, vns)
+    shown = {o.name for o in objects} | {vn.name for vn, _ in vns}
     edges = []
 
+    def add(source, refs, schema, kind):
+        for ref in refs:
+            tgt = targets.get(ref, schema, shown)
+            if tgt:
+                edges.append({"source": source, "target": tgt, "type": kind})
+
     for obj in objects:
-        calls = _json_load(obj.calls)
-        for callee in calls:
-            clean = callee.split(".")[-1].strip('"').upper()
-            if clean in name_map:
-                edges.append({"source": obj.name, "target": name_map[clean], "type": "calls"})
-
-        targets = _json_load(obj.target_tables)
-        for tgt in targets:
-            clean = tgt.split(".")[-1].strip('"').upper()
-            if clean in name_map:
-                edges.append({"source": obj.name, "target": name_map[clean], "type": "writes_to"})
-
-        deps = _json_load(obj.dependencies)
-        for dep in deps:
-            clean = dep.split(".")[-1].strip('"').upper()
-            if clean in name_map:
-                edges.append({"source": obj.name, "target": name_map[clean], "type": "reads_from"})
+        add(obj.name, _json_load(obj.calls), obj.schema_name, "calls")
+        add(obj.name, _json_load(obj.target_tables), obj.schema_name, "writes_to")
+        add(obj.name, _json_load(obj.dependencies), obj.schema_name, "reads_from")
 
     # Virtual node edges
     for vn, parent in vns:
-        for callee in _json_load(vn.inherited_calls):
-            clean = callee.split(".")[-1].strip('"').upper()
-            if clean in name_map:
-                edges.append({"source": vn.name, "target": name_map[clean], "type": "calls"})
-        for tgt in _json_load(vn.inherited_tables):
-            clean = tgt.split(".")[-1].strip('"').upper()
-            if clean in name_map:
-                edges.append({"source": vn.name, "target": name_map[clean], "type": "writes_to"})
+        add(vn.name, _json_load(vn.inherited_calls), parent.schema_name, "calls")
+        add(vn.name, _json_load(vn.inherited_tables), parent.schema_name, "writes_to")
         if vn.node_type != "orchestrator":
-            for dep in _json_load(parent.dependencies):
-                clean = _clean(dep)
-                if clean in name_map:
-                    edges.append({"source": vn.name, "target": name_map[clean], "type": "reads_from"})
+            add(vn.name, _json_load(parent.dependencies), parent.schema_name, "reads_from")
 
     return edges
 
@@ -440,6 +448,7 @@ async def get_clusters(db: Session = Depends(get_db)):
     hidden_ids = _hidden_ids(db)
     objects = [o for o in db.query(SourceObject).all() if o.id not in hidden_ids]
 
+    resolver = NameResolver((o.name, o.schema_name) for o in objects)
     connected = set()
     referenced = set()
     for obj in objects:
@@ -450,8 +459,8 @@ async def get_clusters(db: Session = Depends(get_db)):
             connected.update(calls)
         if deps and obj.object_type == "view":
             connected.add(obj.name)
-        referenced.update(_clean(r) for r in _json_load(obj.target_tables) + deps)
-    connected.update(o.name for o in objects if o.object_type == "table" and o.name.upper() in referenced)
+        referenced.update(resolver.resolve(r, obj.schema_name) for r in _json_load(obj.target_tables) + deps)
+    connected.update(o.name for o in objects if o.object_type == "table" and o.name in referenced)
 
     clusters: dict = {}
     for obj in objects:
@@ -522,7 +531,7 @@ async def get_migration_waves(db: Session = Depends(get_db)):
     statuses = {s.source_object_id: s.status for s in db.query(MigrationState).all()}
 
     info = {
-        o.name: {"object_type": o.object_type, "category": o.category,
+        o.name: {"object_type": o.object_type, "category": o.category, "schema_name": o.schema_name or "",
                  "migration_status": statuses.get(o.id, "Not Started"),
                  "refs": _json_load(o.calls) + _json_load(o.target_tables) + _json_load(o.dependencies),
                  "writes": _json_load(o.target_tables) if o.object_type == "procedure" else [],
@@ -532,19 +541,19 @@ async def get_migration_waves(db: Session = Depends(get_db)):
     for vn, parent in vns:
         refs = _json_load(vn.inherited_calls) + _json_load(vn.inherited_tables)
         reads = _json_load(parent.dependencies) if vn.node_type != "orchestrator" else []
-        info[vn.name] = {"object_type": parent.object_type,
+        info[vn.name] = {"object_type": parent.object_type, "schema_name": parent.schema_name or "",
                          "category": vn.node_type.capitalize() if vn.node_type else "Unknown",
                          "migration_status": "Not Started", "refs": refs + reads,
                          "writes": _json_load(vn.inherited_tables), "reads": reads}
 
-    name_map = {**_split_redirects(vns), **{n.upper(): n for n in info}}
+    targets = _Targets(db, vns)
     all_names = set(info)
 
     # Hard edges: an object comes after everything it calls or references.
     hard: dict = defaultdict(set)   # prerequisite -> dependents
     for src, meta in info.items():
         for ref in meta["refs"]:
-            tgt = name_map.get(_clean(ref))
+            tgt = targets.get(ref, meta["schema_name"], all_names)
             if tgt and tgt != src:
                 hard[tgt].add(src)
 
@@ -554,11 +563,11 @@ async def get_migration_waves(db: Session = Depends(get_db)):
     writers: dict = defaultdict(set)
     for name, meta in info.items():
         for t in meta["writes"]:
-            writers[_clean(t)].add(name)
+            writers[targets.key(t, meta["schema_name"])].add(name)
     soft: dict = defaultdict(set)
     for reader, meta in info.items():
         for t in meta["reads"]:
-            for writer in writers.get(_clean(t), ()):
+            for writer in writers.get(targets.key(t, meta["schema_name"]), ()):
                 if writer != reader and reader not in hard[writer]:
                     soft[writer].add(reader)
     if soft:
@@ -619,5 +628,6 @@ async def list_sps(
         status=status,
         search=search,
         include_hidden=include_hidden,
+        schema=None,
         db=db,
     )

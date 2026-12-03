@@ -1,5 +1,19 @@
 # Registro de cambios
 
+## Importación de SQL y esquemas
+
+- **Importar SQL** en el inventario (editor o administrador): archivos `.sql` o una carpeta completa, con vista previa (objetos por tipo y por esquema, los que ya existían, cambios de nombre, sentencias no incluidas); nada se guarda hasta confirmar. Endpoint `POST /api/import` con `dry_run`
+- `import_data.py` acepta además un archivo `.sql` o una carpeta; el informe está en español e incluye el desglose por esquema
+- Lectura de scripts: división en sentencias que respeta `$$`, cadenas y comentarios; `CREATE PROCEDURE/VIEW/TABLE` con sus variantes; esquema desde el nombre calificado o `USE SCHEMA`/`CREATE SCHEMA` (por archivo); identificadores sin comillas en mayúsculas como en Snowflake; archivos UTF-8 (con o sin BOM) o Windows-1252; procedimientos sin `$$` se avisan y se omiten
+- Esquemas: columna **Esquema**, filtro por esquema, fichas de avance por esquema que filtran al pulsarlas, `schema` en `/api/objects` y `by_schema` en `/api/stats`
+- Nombres repetidos en varios esquemas: cada copia se guarda como `ESQUEMA.NOMBRE`; un objeto existente se renombra conservando su estado y su historial, y el historial registra el cambio de nombre. Crear un objeto que ya existe en el mismo esquema responde 409
+- Las referencias se resuelven por esquema: un nombre simple compartido por varios esquemas apunta al del mismo esquema que quien lo usa; un nombre calificado nunca apunta a otro esquema. Se aplica a llamadas, lecturas, escrituras, olas, grafo, grupos y referencias a objetos heredados; **Escribe en** y el visor muestran el nombre resuelto (y ahora se escapan)
+- Analizador: un `BEGIN ... END` de Snowflake Scripting ya no oculta la primera sentencia; `SELECT ... INTO :variable` ya no cuenta la variable como tabla; `COPY INTO` e `INSERT OVERWRITE INTO` se reconocen como escrituras (`COPY INTO @stage` no)
+- `ejemplos/base_tienda/`: script inventado de una base de datos con cuatro esquemas y 21 objetos para demostrar la importación
+- Conjunto de datos de ejemplo: el análisis (objetos, categorías, aristas, olas, división) no cambia
+- Verificado en Chrome, Firefox y WebKit, en escritorio y en teléfono: importar la carpeta, vista previa, confirmación, fichas y filtro de esquema, historial "(importación)", olas con nombres calificados, reimportación sin duplicados
+- Pruebas: 408 en total (29 de esquemas, 21 de lectura de scripts .sql)
+
 ## Usuarios, roles, creación y eliminación de objetos
 
 - Inicio de sesión con página propia (`/login`) y botón **Cerrar sesión**; reemplaza el cuadro de HTTP Basic del navegador (HTTP Basic sigue aceptándose para clientes de la API). Sin sesión, las páginas redirigen a `/login` y la API responde 401 en español

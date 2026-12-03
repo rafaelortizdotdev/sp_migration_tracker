@@ -12,7 +12,7 @@ import os
 
 from backend import auth
 from backend.database import engine, Base, SessionLocal
-from backend.routes import sps, virtual_nodes, users
+from backend.routes import importacion, sps, virtual_nodes, users
 
 
 @asynccontextmanager
@@ -72,6 +72,7 @@ app.state.templates = templates
 
 app.include_router(sps.router, prefix="/api", tags=["Objetos"])
 app.include_router(virtual_nodes.router, prefix="/api", tags=["Nodos virtuales"])
+app.include_router(importacion.router, prefix="/api", tags=["Importación"])
 app.include_router(users.router, prefix="/api", tags=["Usuarios"])
 app.include_router(users.pages)
 
